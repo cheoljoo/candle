@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🕯️</text></svg>">
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>내림 순위 전체 종목 상세 — Candle</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <style>
+    body { font-family: ui-sans-serif, system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800">
+
+<header class="border-b bg-white">
+  <div class="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
+    <div>
+      <h1 class="text-xl font-semibold">📋 내림 순위 전체 종목 상세</h1>
+      <p class="text-xs text-slate-500">기준일 {{ as_of }} · 생성 {{ generated_at }}</p>
+    </div>
+    <a href="compare.html"
+       class="text-xs px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded border border-slate-300">
+      ← 전략별 요약 (Top 10%)
+    </a>
+  </div>
+</header>
+
+{% include "_nav.html" %}
+
+<main class="max-w-7xl mx-auto p-4 space-y-6">
+
+  <div class="flex items-center gap-2 text-sm text-slate-500">
+    <span>그룹별 전체 종목을 수익률 내림차순으로 표시합니다.</span>
+    <a href="compare.html" class="text-indigo-600 hover:underline">← Top 10% 요약으로 돌아가기</a>
+  </div>
+
+  {% if compare_period_list %}
+  {# 기간 탭 #}
+  <div class="border-b bg-white -mx-4 px-4">
+    <div class="max-w-7xl flex gap-1 text-sm">
+      {% for p in compare_period_list %}
+      <button data-full-period="{{ p }}"
+              class="px-4 py-2 whitespace-nowrap text-slate-500 hover:text-slate-700">{{ p }}</button>
+      {% endfor %}
+    </div>
+  </div>
+
+  {# Top 10% 데이터 동적 로딩 (data/compare_top10.json) #}
+  <div id="full-loading" class="text-slate-400 text-sm py-4">데이터 로딩 중...</div>
+  <div id="full-content" style="display:none"></div>
+  {% else %}
+  <p class="text-sm text-slate-500">compare 결과가 없습니다.</p>
+  {% endif %}
+
+  <p class="text-xs text-slate-400 mt-4">기준일 {{ as_of }} · 생성 {{ generated_at }}</p>
+
+  <script>
+  (function() {
+    const GROUPS = ['ETF_KR', 'ETF_US', 'KOSPI200', 'SP500'];
+    let top10Data = null;
+    let curPeriod = '{{ compare_period_list[0] if compare_period_list else "" }}';
+    let curType = '';
+
+    function pct(v) { return v != null ? (v >= 0 ? `<span class="text-emerald-700 font-semibold">${v.toFixed(2)}%</span>` : `<span class="text-rose-700 font-semibold">${v.toFixed(2)}%</span>`) : '—'; }
+    function renderQty(first, last, final_) {
+      if (first == null && last == null) return '<span class="text-slate-300">—</span>';
+      const fCls = (first != null && last != null && first > last) ? 'text-rose-700 font-semibold' : 'text-slate-400';
+      const lCls = (first != null && last != null && last > first) ? 'text-emerald-700 font-semibold' : 'text-slate-400';
+      const fin = (final_ != null && final_ !== last) ? `<span class="text-slate-400 text-[10px]">(${final_})</span>` : '';
+      return `<span class="${fCls}">${first??'?'}</span> / <span class="${lCls}">${last??'?'}</span>${fin}`;
+    }
+
+    function renderTable(typeCol, grpData) {
+      const gs = grpData.group_size || 0;
+      const n10 = Math.min(Math.max(Math.floor(gs / 10), 1), gs);
+      const isEtf = ['ETF_KR','ETF_US'].includes(grpData._grp);
+      const hdrCls = isEtf ? 'bg-amber-50 border-b border-amber-100' : 'bg-sky-50 border-b border-sky-100';
+      const rows = (grpData.tickers || []).map((r, i) => {
+        const isTop = i < n10;
+        const rowCls = isTop ? 'bg-emerald-50/30' : '';
+        const rankCls = isTop ? 'text-emerald-700 font-semibold' : 'text-slate-400';
+        const star = isTop ? '<span class="text-[9px] text-emerald-600 ml-0.5">★</span>' : '';
+        return `<tr class="border-t border-slate-100 hover:bg-slate-50 ${rowCls}">
+          <td class="px-2 py-1.5 text-right tabular-nums text-xs ${rankCls}">${r.rank??''}${star}</td>
+          <td class="px-2 py-1.5 font-mono text-slate-700 text-xs">${r.ticker||'—'}</td>
+          <td class="px-2 py-1.5 text-slate-600 max-w-[7rem] truncate text-xs" title="${r.name||''}">${r.name||'—'}</td>
+          <td class="px-2 py-1.5 text-right tabular-nums text-xs">${pct(r.return_pct)}</td>
+          <td class="px-2 py-1.5 text-right tabular-nums text-slate-500 text-xs">${r.buy_count||'—'}</td>
+          <td class="px-2 py-1.5 text-right tabular-nums text-slate-500 text-xs">${r.sell_count||'—'}</td>
+          <td class="px-2 py-1.5 text-right tabular-nums text-slate-400 text-xs">${r.avg_hold_days != null ? r.avg_hold_days+'일' : '—'}</td>
+          <td class="px-2 py-1.5 text-right tabular-nums text-slate-400 text-xs">${r.market_rank != null ? r.market_rank : '—'}</td>
+          <td class="px-2 py-1.5 text-right tabular-nums text-xs">${renderQty(r.first_sell_qty, r.last_sell_qty, r.final_qty)}</td>
+          <td class="px-2 py-1.5 text-center text-xs">
+            <a href="ticker_trades.html#${r.ticker}:${typeCol}" class="inline-block px-2 py-0.5 bg-indigo-50 text-indigo-600 rounded border border-indigo-200 hover:bg-indigo-100 text-xs">거래이력</a>
+          </td>
+        </tr>`;
+      }).join('');
+      return `<div class="border border-slate-200 rounded-lg overflow-hidden mb-3">
+        <div class="flex items-center justify-between px-3 py-2 ${hdrCls}">
+          <span class="font-semibold text-sm text-slate-800">${grpData._grp}</span>
+          <span class="text-xs text-slate-500 flex items-center gap-2">
+            <span class="text-emerald-600 font-medium">★ Top 10% = 상위 ${n10}개</span> · 전체 ${gs}개
+          </span>
+        </div>
+        <div class="overflow-x-auto overflow-y-auto max-h-[600px]">
+          <table class="min-w-full text-xs">
+            <thead class="bg-white text-slate-500 border-b border-slate-100 sticky top-0">
+              <tr>
+                <th class="text-right px-2 py-1.5 font-medium">#</th>
+                <th class="text-left px-2 py-1.5 font-medium">종목</th>
+                <th class="text-left px-2 py-1.5 font-medium">종목명</th>
+                <th class="text-right px-2 py-1.5 font-medium">수익률</th>
+                <th class="text-right px-2 py-1.5 font-medium">매수</th>
+                <th class="text-right px-2 py-1.5 font-medium">매도</th>
+                <th class="text-right px-2 py-1.5 font-medium">보유일</th>
+                <th class="text-right px-2 py-1.5 font-medium">RANK</th>
+                <th class="text-right px-2 py-1.5 font-medium">처음/최종주식수</th>
+                <th class="text-center px-2 py-1.5 font-medium">거래이력</th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </div>`;
+    }
+
+    function updatePeriodTabs() {
+      document.querySelectorAll('[data-full-period]').forEach(btn => {
+        const active = btn.dataset.fullPeriod === curPeriod;
+        btn.className = `px-4 py-2 whitespace-nowrap ${active ? 'border-b-2 border-indigo-600 text-indigo-700 font-semibold' : 'text-slate-500 hover:text-slate-700'}`;
+      });
+    }
+
+    function render() {
+      if (!top10Data) return;
+      const pData = top10Data[curPeriod] || {};
+      const types = Object.keys(pData).sort();
+      if (!types.length) {
+        document.getElementById('full-content').innerHTML = '<p class="text-slate-400 text-sm py-4">이 기간에 데이터가 없습니다.</p>';
+        return;
+      }
+      if (!curType || !pData[curType]) curType = types[0];
+      const typeTabs = types.map(t => `
+        <button onclick="window._fullSelectType('${t}')"
+                class="px-4 py-1.5 rounded-md text-sm whitespace-nowrap transition-colors ${t===curType ? 'bg-white shadow-sm text-indigo-700 font-semibold' : 'text-slate-500 hover:text-slate-700'}">
+          ${t}
+        </button>`).join('');
+      const typeData = pData[curType] || {};
+      const tables = GROUPS.map(g => {
+        if (!typeData[g]) return `<div class="border border-dashed border-slate-200 rounded-lg flex items-center justify-center text-slate-400 text-sm py-6 mb-3">${g} 데이터 없음</div>`;
+        return renderTable(curType, {...typeData[g], _grp: g});
+      }).join('');
+      document.getElementById('full-content').innerHTML = `
+        <div class="flex gap-1 flex-wrap mb-4 bg-slate-100 rounded-lg p-1">${typeTabs}</div>
+        <div>${tables}</div>`;
+    }
+
+    window._fullSelectType = function(t) { curType = t; render(); };
+    window._fullSelectPeriod = function(p) { curPeriod = p; curType = ''; updatePeriodTabs(); render(); };
+    document.querySelectorAll('[data-full-period]').forEach(btn => {
+      btn.addEventListener('click', () => window._fullSelectPeriod(btn.dataset.fullPeriod));
+    });
+
+    fetch('data/compare_top10.json')
+      .then(r => r.json())
+      .then(d => {
+        top10Data = d;
+        document.getElementById('full-loading').style.display = 'none';
+        document.getElementById('full-content').style.display = '';
+        updatePeriodTabs();
+        render();
+      })
+      .catch(() => {
+        document.getElementById('full-loading').textContent = '데이터를 불러오지 못했습니다.';
+      });
+  })();
+  </script>
+</main>
+
+</body>
+</html>

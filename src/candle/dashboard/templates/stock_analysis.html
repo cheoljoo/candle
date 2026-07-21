@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🕯️</text></svg>">
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>종목분석 — Candle</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <style>
+    body { font-family: ui-sans-serif, system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+    .up   { color: #e11d48; }
+    .down { color: #2563eb; }
+    .inf-up   { background:#fee2e2; color:#b91c1c; }
+    .inf-down { background:#dbeafe; color:#1d4ed8; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800">
+
+<header class="border-b bg-white">
+  <div class="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
+    <div>
+      <h1 class="text-xl font-semibold">Candle Dashboard — 종목분석</h1>
+      <p class="text-xs text-slate-500">기준일 {{ as_of }} · 생성 {{ generated_at }}</p>
+    </div>
+    <div class="text-xs text-slate-500 text-right">
+      KOSPI200 Top 20 &amp; S&amp;P500 Top 50
+    </div>
+  </div>
+</header>
+
+{% include "_nav.html" %}
+
+<main class="max-w-7xl mx-auto p-4 space-y-6"
+      x-data="{ tab: 'kospi200' }">
+
+  {# ── 탭 버튼 ────────────────────────────────────────────────────────── #}
+  <div class="flex gap-2 border-b pb-0">
+    <button @click="tab='kospi200'"
+            :class="tab==='kospi200' ? 'border-b-2 border-blue-600 text-blue-700 font-semibold' : 'text-slate-500 hover:text-slate-700'"
+            class="px-4 py-2 text-sm transition-colors">
+      KOSPI200 Top 20
+      <span class="ml-1 px-1.5 py-0.5 text-xs rounded-full bg-slate-100 text-slate-600">{{ stock_analysis.kospi200 | length }}</span>
+    </button>
+    <button @click="tab='sp500'"
+            :class="tab==='sp500' ? 'border-b-2 border-blue-600 text-blue-700 font-semibold' : 'text-slate-500 hover:text-slate-700'"
+            class="px-4 py-2 text-sm transition-colors">
+      S&amp;P500 Top 50
+      <span class="ml-1 px-1.5 py-0.5 text-xs rounded-full bg-slate-100 text-slate-600">{{ stock_analysis.sp500 | length }}</span>
+    </button>
+  </div>
+
+  {# ── KOSPI200 Top 20 ─────────────────────────────────────────────────── #}
+  <section x-show="tab==='kospi200'" x-cloak>
+    <div class="bg-white rounded-lg shadow-sm p-4">
+      <h2 class="text-base font-semibold mb-1">KOSPI200 — 시가총액 상위 20종목 분석</h2>
+      <p class="text-xs text-slate-500 mb-3">시가총액 순위 기준 · 최신 일봉 기술지표 + 백테스트 최고 수익률</p>
+
+      {% if stock_analysis.kospi200 %}
+      <div class="overflow-x-auto">
+        <table class="min-w-full text-sm border-collapse" data-sortable>
+          <thead class="bg-slate-100 text-slate-600 text-xs sticky top-0 z-10">
+            <tr>
+              <th class="text-right px-3 py-2 whitespace-nowrap">RANK</th>
+              <th class="text-left px-3 py-2">종목</th>
+              <th class="text-right px-3 py-2 whitespace-nowrap">현재가(KRW)</th>
+              <th class="text-right px-3 py-2 whitespace-nowrap">MA10M</th>
+              <th class="text-right px-3 py-2 whitespace-nowrap">MA괴리율</th>
+              <th class="text-center px-3 py-2 whitespace-nowrap">추세</th>
+              <th class="text-center px-3 py-2 whitespace-nowrap">변곡점</th>
+              <th class="text-right px-3 py-2 whitespace-nowrap">PER</th>
+              <th class="text-right px-3 py-2 whitespace-nowrap">PBR</th>
+              {% for p in periods %}
+              <th class="text-right px-3 py-2 whitespace-nowrap">{{ p }}<br><span class="font-normal text-slate-400">최고수익률</span></th>
+              {% endfor %}
+              <th class="text-center px-3 py-2">거래이력</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in stock_analysis.kospi200 %}
+            <tr class="border-t hover:bg-slate-50">
+              <td class="px-3 py-2 text-right tabular-nums text-slate-500 font-mono">
+                {{ row.rank if row.rank is not none else '—' }}
+              </td>
+              <td class="px-3 py-2">
+                <span class="font-mono font-semibold text-slate-800">{{ row.ticker }}</span>
+                <span class="ml-1 text-xs text-violet-700">{{ row.name[:20] }}</span>
+              </td>
+              <td class="px-3 py-2 text-right tabular-nums font-mono">
+                {% if row.close is not none %}
+                  {{ "{:,.0f}".format(row.close) }}
+                {% else %}—{% endif %}
+              </td>
+              <td class="px-3 py-2 text-right tabular-nums font-mono text-slate-500">
+                {% if row.ma10m is not none %}
+                  {{ "{:,.0f}".format(row.ma10m) }}
+                {% else %}—{% endif %}
+              </td>
+              <td class="px-3 py-2 text-right tabular-nums font-mono
+                {% if row.ma10m_gap is not none %}
+                  {% if row.ma10m_gap > 0 %}text-rose-600{% elif row.ma10m_gap < 0 %}text-blue-600{% endif %}
+                {% endif %}">
+                {% if row.ma10m_gap is not none %}
+                  {{ "{:+.1f}".format(row.ma10m_gap) }}%
+                {% else %}—{% endif %}
+              </td>
+              <td class="px-3 py-2 text-center">
+                {% if row.ma10m_updown == '+' %}
+                  <span class="px-1.5 py-0.5 rounded text-xs font-medium bg-rose-100 text-rose-700">상승</span>
+                {% elif row.ma10m_updown == '-' %}
+                  <span class="px-1.5 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-700">하락</span>
+                {% else %}
+                  <span class="text-slate-400 text-xs">—</span>
+                {% endif %}
+              </td>
+              <td class="px-3 py-2 text-center">
+                {% if row.inflection %}
+                  {% if row.inflection == '+' or row.inflection == 'up' %}
+                    <span class="px-1.5 py-0.5 rounded text-xs font-medium inf-up">▲ 상향</span>
+                  {% elif row.inflection == '-' or row.inflection == 'down' %}
+                    <span class="px-1.5 py-0.5 rounded text-xs font-medium inf-down">▼ 하향</span>
+                  {% else %}
+                    <span class="text-slate-400 text-xs">{{ row.inflection }}</span>
+                  {% endif %}
+                {% else %}
+                  <span class="text-slate-300 text-xs">—</span>
+                {% endif %}
+              </td>
+              <td class="px-3 py-2 text-right tabular-nums text-slate-600">
+                {% if row.per is not none %}{{ "{:.1f}".format(row.per) }}{% else %}—{% endif %}
+              </td>
+              <td class="px-3 py-2 text-right tabular-nums text-slate-600">
+                {% if row.pbr is not none %}{{ "{:.2f}".format(row.pbr) }}{% else %}—{% endif %}
+              </td>
+              {% for p in periods %}
+              {% set pr = row.period_returns.get(p, {}) %}
+              {% set best_ret = pr.get('best_return') %}
+              {% set best_tp  = pr.get('best_type', '') %}
+              <td class="px-3 py-2 text-right tabular-nums font-mono
+                {% if best_ret is not none %}
+                  {% if best_ret > 0 %}text-rose-600{% elif best_ret < 0 %}text-blue-600{% else %}text-slate-500{% endif %}
+                {% else %}text-slate-300{% endif %}">
+                {% if best_ret is not none %}
+                  {{ "{:+.1f}".format(best_ret) }}%
+                  <span class="text-[10px] text-slate-400 block">{{ best_tp }}</span>
+                {% else %}—{% endif %}
+              </td>
+              {% endfor %}
+              <td class="px-3 py-2 text-center">
+                {% if row.has_trades %}
+                  <a href="ticker_trades.html?ticker={{ row.ticker }}"
+                     class="text-xs px-2 py-0.5 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 whitespace-nowrap">
+                    거래보기
+                  </a>
+                {% else %}
+                  <span class="text-slate-300 text-xs">—</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="text-sm text-slate-400">데이터 없음 (backtest 실행 후 재생성 필요)</p>
+      {% endif %}
+    </div>
+  </section>
+
+  {# ── S&P500 Top 50 ───────────────────────────────────────────────────── #}
+  <section x-show="tab==='sp500'" x-cloak>
+    <div class="bg-white rounded-lg shadow-sm p-4">
+      <h2 class="text-base font-semibold mb-1">S&amp;P500 — 시가총액 상위 50종목 분석</h2>
+      <p class="text-xs text-slate-500 mb-3">시가총액 순위 기준 · 최신 일봉 기술지표 + 백테스트 최고 수익률</p>
+
+      {% if stock_analysis.sp500 %}
+      <div class="overflow-x-auto">
+        <table class="min-w-full text-sm border-collapse" data-sortable>
+          <thead class="bg-slate-100 text-slate-600 text-xs sticky top-0 z-10">
+            <tr>
+              <th class="text-right px-3 py-2 whitespace-nowrap">RANK</th>
+              <th class="text-left px-3 py-2">종목</th>
+              <th class="text-right px-3 py-2 whitespace-nowrap">현재가(USD)</th>
+              <th class="text-right px-3 py-2 whitespace-nowrap">MA10M</th>
+              <th class="text-right px-3 py-2 whitespace-nowrap">MA괴리율</th>
+              <th class="text-center px-3 py-2 whitespace-nowrap">추세</th>
+              <th class="text-center px-3 py-2 whitespace-nowrap">변곡점</th>
+              {% for p in periods %}
+              <th class="text-right px-3 py-2 whitespace-nowrap">{{ p }}<br><span class="font-normal text-slate-400">최고수익률</span></th>
+              {% endfor %}
+              <th class="text-center px-3 py-2">거래이력</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in stock_analysis.sp500 %}
+            <tr class="border-t hover:bg-slate-50">
+              <td class="px-3 py-2 text-right tabular-nums text-slate-500 font-mono">
+                {{ row.rank if row.rank is not none else '—' }}
+              </td>
+              <td class="px-3 py-2">
+                <span class="font-mono font-semibold text-slate-800">{{ row.ticker }}</span>
+                <span class="ml-1 text-xs text-violet-700">{{ row.name[:20] }}</span>
+              </td>
+              <td class="px-3 py-2 text-right tabular-nums font-mono">
+                {% if row.close is not none %}
+                  ${{ "{:,.2f}".format(row.close) }}
+                {% else %}—{% endif %}
+              </td>
+              <td class="px-3 py-2 text-right tabular-nums font-mono text-slate-500">
+                {% if row.ma10m is not none %}
+                  ${{ "{:,.2f}".format(row.ma10m) }}
+                {% else %}—{% endif %}
+              </td>
+              <td class="px-3 py-2 text-right tabular-nums font-mono
+                {% if row.ma10m_gap is not none %}
+                  {% if row.ma10m_gap > 0 %}text-rose-600{% elif row.ma10m_gap < 0 %}text-blue-600{% endif %}
+                {% endif %}">
+                {% if row.ma10m_gap is not none %}
+                  {{ "{:+.1f}".format(row.ma10m_gap) }}%
+                {% else %}—{% endif %}
+              </td>
+              <td class="px-3 py-2 text-center">
+                {% if row.ma10m_updown == '+' %}
+                  <span class="px-1.5 py-0.5 rounded text-xs font-medium bg-rose-100 text-rose-700">상승</span>
+                {% elif row.ma10m_updown == '-' %}
+                  <span class="px-1.5 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-700">하락</span>
+                {% else %}
+                  <span class="text-slate-400 text-xs">—</span>
+                {% endif %}
+              </td>
+              <td class="px-3 py-2 text-center">
+                {% if row.inflection %}
+                  {% if row.inflection == '+' or row.inflection == 'up' %}
+                    <span class="px-1.5 py-0.5 rounded text-xs font-medium inf-up">▲ 상향</span>
+                  {% elif row.inflection == '-' or row.inflection == 'down' %}
+                    <span class="px-1.5 py-0.5 rounded text-xs font-medium inf-down">▼ 하향</span>
+                  {% else %}
+                    <span class="text-slate-400 text-xs">{{ row.inflection }}</span>
+                  {% endif %}
+                {% else %}
+                  <span class="text-slate-300 text-xs">—</span>
+                {% endif %}
+              </td>
+              {% for p in periods %}
+              {% set pr = row.period_returns.get(p, {}) %}
+              {% set best_ret = pr.get('best_return') %}
+              {% set best_tp  = pr.get('best_type', '') %}
+              <td class="px-3 py-2 text-right tabular-nums font-mono
+                {% if best_ret is not none %}
+                  {% if best_ret > 0 %}text-rose-600{% elif best_ret < 0 %}text-blue-600{% else %}text-slate-500{% endif %}
+                {% else %}text-slate-300{% endif %}">
+                {% if best_ret is not none %}
+                  {{ "{:+.1f}".format(best_ret) }}%
+                  <span class="text-[10px] text-slate-400 block">{{ best_tp }}</span>
+                {% else %}—{% endif %}
+              </td>
+              {% endfor %}
+              <td class="px-3 py-2 text-center">
+                {% if row.has_trades %}
+                  <a href="ticker_trades.html?ticker={{ row.ticker }}"
+                     class="text-xs px-2 py-0.5 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 whitespace-nowrap">
+                    거래보기
+                  </a>
+                {% else %}
+                  <span class="text-slate-300 text-xs">—</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="text-sm text-slate-400">데이터 없음 (backtest 실행 후 재생성 필요)</p>
+      {% endif %}
+    </div>
+  </section>
+
+</main>
+</body>
+</html>

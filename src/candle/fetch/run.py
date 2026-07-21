@@ -135,9 +135,13 @@ def run(cfg: config.Config, market: str, today: date,
         )
 
     # ── market calendar 업데이트 ─────────────────────────────────────
-    if market in ("all", "KR"):
+    # market은 CLI에서 소문자("kr"/"us")로 들어올 수 있으므로 반드시 upper() 비교.
+    # (과거 "kr"/"us" 그대로 비교하던 버그로 market_calendar.csv가 갱신되지 않아
+    #  simulate의 비거래일 필터가 최근 거래일을 오판, decisions.csv가 정체된 적 있음)
+    market_upper = market.upper()
+    if market_upper in ("ALL", "KR"):
         _build_market_calendar(cfg.data_dir, "KR")
-    if market in ("all", "US"):
+    if market_upper in ("ALL", "US"):
         _build_market_calendar(cfg.data_dir, "US")
 
     return {"fetched": fetched, "skipped": skipped, "failed": len(failed),

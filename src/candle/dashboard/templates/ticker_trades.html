@@ -181,6 +181,9 @@
       </section>`;
     main.insertAdjacentHTML('beforeend', riskInfoHtml);
 
+    // ── 현재 주가 + 가격/거래량 차트 ──────────────────────────────────
+    renderPriceOverview(main, data);
+
     // 요약 카드
     const summaryRows = buildSummary(types);
     const summaryHtml = `
@@ -435,6 +438,146 @@
         setTimeout(() => sec.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
       }
     }
+  }
+
+  // ── 현재 주가 요약 + 가격/이평선/거래량 차트 ──────────────────────────
+  function renderPriceOverview(main, data) {
+    const prices = data.prices || {};
+    const dates  = prices.dates  || [];
+    if (!dates.length) return;
+
+    const closes = prices.closes || [];
+    const lastIdx = closes.length - 1;
+    const lastClose = closes[lastIdx];
+    const prevClose = lastIdx > 0 ? closes[lastIdx - 1] : null;
+    const diff = (lastClose != null && prevClose != null) ? lastClose - prevClose : null;
+    const diffPct = (diff != null && prevClose) ? diff / prevClose * 100 : null;
+    const diffCls = diff == null ? 'text-slate-400' : diff > 0 ? 'text-rose-700' : diff < 0 ? 'text-blue-700' : 'text-slate-500';
+    const diffSign = diff != null && diff > 0 ? '▲' : diff != null && diff < 0 ? '▼' : '';
+
+    const html = `
+      <section class="bg-white rounded-lg shadow-sm p-4">
+        <div class="flex items-baseline justify-between flex-wrap gap-2 mb-3">
+          <div>
+            <h2 class="text-base font-semibold">${data.name || data.ticker} <span class="text-xs font-normal text-slate-400">${data.ticker}${data.group_name ? ' · ' + data.group_name : ''}</span></h2>
+            <p class="text-xs text-slate-400">기준일 ${dates[lastIdx]}</p>
+          </div>
+          <div class="text-right">
+            <div class="text-2xl font-bold ${diffCls}">${fmtNum(lastClose)}</div>
+            ${diff != null ? `<div class="text-sm font-semibold ${diffCls}">${diffSign} ${fmtNum(Math.abs(diff))} (${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(2)}%)</div>` : ''}
+          </div>
+        </div>
+        <canvas id="price-overview-chart" style="max-height:360px"></canvas>
+      </section>`;
+    main.insertAdjacentHTML('beforeend', html);
+    buildPriceOverviewChart('price-overview-chart', prices);
+  }
+
+  function buildPriceOverviewChart(canvasId, prices) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+
+    new Chart(canvas, {
+      type: 'bar',
+      data: {
+        labels: prices.dates || [],
+        datasets: [
+          {
+            type: 'bar',
+            label: '거래량',
+            data: prices.volumes || [],
+            backgroundColor: 'rgba(148,163,184,0.45)',
+            yAxisID: 'yVolume',
+            order: 5,
+          },
+          {
+            type: 'line',
+            label: '종가',
+            data: prices.closes || [],
+            borderColor: 'rgb(30,41,59)',
+            backgroundColor: 'transparent',
+            borderWidth: 1.75,
+            pointRadius: 0,
+            tension: 0,
+            yAxisID: 'yPrice',
+            order: 1,
+          },
+          {
+            type: 'line',
+            label: '10일 MA',
+            data: (prices.ma10d && prices.ma10d.length) ? prices.ma10d : null,
+            borderColor: 'rgb(59,130,246)',
+            backgroundColor: 'transparent',
+            borderWidth: 1.25,
+            pointRadius: 0,
+            tension: 0,
+            spanGaps: false,
+            yAxisID: 'yPrice',
+            order: 2,
+          },
+          {
+            type: 'line',
+            label: '50일 MA',
+            data: (prices.ma50d && prices.ma50d.length) ? prices.ma50d : null,
+            borderColor: 'rgb(168,85,247)',
+            backgroundColor: 'transparent',
+            borderWidth: 1.25,
+            pointRadius: 0,
+            tension: 0,
+            spanGaps: false,
+            yAxisID: 'yPrice',
+            order: 3,
+          },
+          {
+            type: 'line',
+            label: '10개월 MA',
+            data: (prices.ma10m && prices.ma10m.length) ? prices.ma10m : null,
+            borderColor: 'rgb(234,88,12)',
+            backgroundColor: 'transparent',
+            borderWidth: 1.25,
+            borderDash: [5, 3],
+            pointRadius: 0,
+            tension: 0,
+            spanGaps: false,
+            yAxisID: 'yPrice',
+            order: 4,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } },
+          tooltip: {
+            callbacks: {
+              label(ctx) {
+                const v = ctx.parsed.y;
+                if (v == null || isNaN(v)) return null;
+                return `${ctx.dataset.label}: ${fmtNum(v)}`;
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            ticks: { maxTicksLimit: 10, font: { size: 10 }, maxRotation: 0 },
+            grid: { display: false },
+          },
+          yPrice: {
+            position: 'left',
+            ticks: { color: 'rgb(71,85,105)', font: { size: 10 }, maxTicksLimit: 6 },
+            title: { display: true, text: '가격', font: { size: 10 }, color: 'rgb(71,85,105)' },
+          },
+          yVolume: {
+            position: 'right',
+            ticks: { color: 'rgba(148,163,184,0.9)', font: { size: 10 }, maxTicksLimit: 4 },
+            title: { display: true, text: '거래량', font: { size: 10 }, color: 'rgba(148,163,184,0.9)' },
+            grid: { drawOnChartArea: false },
+          },
+        },
+      },
+    });
   }
 
   // ── 거래 이력 차트 ──────────────────────────────────────────────────

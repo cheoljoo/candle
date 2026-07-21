@@ -1497,3 +1497,25 @@
   - type 시작 시 기존 trades CSV 일괄 로드 → `dict[ticker, DataFrame]` 캐시
   - `resume`/`skip` 모드의 per-ticker `csv_io.read()` 호출 제거
 - **예상 효과** : 5y period 기준 108s → 25~40s (2~4배 단축)
+
+---
+
+## 2026-07-21
+
+### 사용자 문의 — 아모레퍼시픽/카카오페이 리포트 주가가 네이버와 다름
+
+- **증상** : 이메일 리포트에 아모레퍼시픽 116,600원으로 표시되는데 네이버 실시간가는 124,400원.
+- **분석** : `data/daily/KR/*.csv` 가격 캐시 자체는 매일 정상 갱신되어 네이버와 일치. 문제는 `output/simulate/decisions.csv`(→ 이메일/대시보드가 참조하는 매매 신호 원장)가 **2026-05-21 이후 새 row가 쌓이지 않고 멈춰 있었던 것**. 그 결과 화면에는 2026-05-15에 발생한 오래된 매도 신호 시점 가격(116,600원)이 계속 "오늘 신호"인 것처럼 노출됨.
+- **근본 원인** (`src/candle/fetch/run.py`) : `_build_market_calendar()` 호출 조건이 `if market in ("all", "KR")` / `if market in ("all", "US")`로 대문자만 비교하고 있었는데, 매일 크론으로 도는 `v2-all-kr`/`v2-all-us`는 소문자 `"kr"`/`"us"`를 넘겨 이 조건이 항상 False → `data/market_calendar.csv`가 5/21 이후 갱신 안 됨 → `simulate/engine.py`의 "비거래일 방어 필터"가 7월의 정상 거래일을 전부 비거래일로 오판해 거의 모든 rule decision을 skip(로그: `885개 제외`, 결과 `rule: 1`건만 통과).
+- **수정** : `market_upper = market.upper()`로 통일 후 `"ALL"`/`"KR"`/`"US"` 비교 (`src/candle/fetch/run.py:138-141`).
+- **긴급 복구** : `market_calendar.csv` 수동 재생성(KR+US, 7/21까지), `candle simulate --no-ai` 재실행(rule 886건 정상 반영, 090430 오늘 가격 119,700원으로 확인 — 실제 종가와 일치), `candle dashboard` 재실행으로 산출물 갱신.
+- **비고** : 이 버그로 인해 5/21~7/21 사이 크론이 매일 돌았음에도 `decisions.csv`/이메일 리포트/대시보드가 계속 5/21 시점 신호로 정체되어 있었음. 향후 크론 실행 시 정상적으로 매일 갱신됨.
+
+### `ticker_trades.html` — 종목 상세 페이지에 현재가 + 가격/이평선/거래량 차트 추가
+
+- **요청** : 각 종목 거래이력 페이지의 "전략별 요약" 표 위에 현재 주가와, 이평선·거래량을 함께 그린 차트를 추가.
+- **수정** (`src/candle/dashboard/render.py`) : `_load_ticker_prices()` 반환값 확장 — 기존 `dates/closes/ma10m`에 `volumes`, `ma10d`, `ma50d`를 추가 (daily CSV에 이미 존재하는 컬럼을 그대로 활용).
+- **수정** (`src/candle/dashboard/templates/ticker_trades.html`) :
+  - `renderTrades()`에서 "전략별 요약" 섹션 직전에 `renderPriceOverview(main, data)` 호출 추가
+  - `renderPriceOverview()` : 종목명/그룹/기준일 + 마지막 종가와 전일 대비 등락(▲빨강/▼파랑) 카드 렌더
+  - `buildPriceOverviewChart()` : Chart.js 혼합 차트(막대=거래량 우측축 `yVolume`, 선=종가/10일MA/50일MA/10개월MA 좌측축 `yPrice`) — 기존 `buildTradeChart()`의 이평선 스타일(10개월MA는 주황 점선)과 색상 일관성 유지, 10일MA 파랑·50일MA 보라 추가

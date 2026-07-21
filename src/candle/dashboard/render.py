@@ -345,6 +345,17 @@ def render(cfg: config.Config, on_date: date,
     (out_dir / "ticker_trades.html").write_text(tt_tpl.render(**common_ctx), encoding="utf-8")
     tprint(f"[dashboard] ticker_trades.html 완료 ({time.perf_counter()-t0:.1f}s)", flush=True)
 
+    # stock_analysis.html (KOSPI200 Top 20 + S&P500 Top 50 종목분석)
+    tprint("[dashboard] stock_analysis.html 렌더...", flush=True)
+    t0 = time.perf_counter()
+    stock_analysis = _load_stock_analysis(cfg, period_table, rank_map, tickers_with_trades)
+    sa_tpl = env.get_template("stock_analysis.html")
+    sa_ctx = dict(common_ctx)
+    sa_ctx["stock_analysis"] = stock_analysis
+    (out_dir / "stock_analysis.html").write_text(sa_tpl.render(**sa_ctx), encoding="utf-8")
+    n_sa = sum(len(v) for v in stock_analysis.values())
+    tprint(f"[dashboard] stock_analysis.html 완료 — {n_sa}종목 ({time.perf_counter()-t0:.1f}s)", flush=True)
+
     # (종목별 거래 JSON은 데이터 준비 단계에서 이미 생성됨)
 
     # 사이드 JSON
@@ -365,7 +376,7 @@ def render(cfg: config.Config, on_date: date,
     tprint(f"[dashboard] JSON 완료 ({time.perf_counter()-t0:.1f}s)", flush=True)
 
     total_elapsed = time.perf_counter() - _t_total
-    tprint(f"[dashboard] 완료 — 10개 파일, 전체 {total_elapsed:.1f}s", flush=True)
+    tprint(f"[dashboard] 완료 — 12개 파일, 전체 {total_elapsed:.1f}s", flush=True)
 
     return {
         "out": str(out_dir / "index.html"),
@@ -834,6 +845,104 @@ def _load_rank_snapshot(cfg: config.Config) -> dict[str, int]:
     return out
 
 
+def _load_stock_analysis(
+    cfg: config.Config,
+    period_table: list[dict],
+    rank_map: dict[str, int],
+    tickers_with_trades: set[str],
+    top_n_kr: int = 20,
+    top_n_us: int = 50,
+) -> dict[str, list[dict]]:
+    """KOSPI200 상위 top_n_kr 종목 + SP500 상위 top_n_us 종목의 분석 데이터를 반환.
+
+    rank_map 기준으로 상위 종목을 선별하고, 각 종목의 최신 일봉(close/per/pbr/ma10m/inflection)과
+    period_table 의 수익률을 통합한다.
+    """
+
+    def _latest_daily(market: str, ticker: str) -> dict:
+        csv_path = paths.daily_csv(cfg.data_dir, market, ticker)
+        if not csv_path.exists():
+            return {}
+        try:
+            df = pd.read_csv(csv_path, low_memory=False)
+            if df.empty:
+                return {}
+            row = df.iloc[-1]
+            def _fval(col: str):
+                v = row.get(col)
+                try:
+                    fv = float(v)
+                    return None if pd.isna(fv) else round(fv, 4)
+                except (TypeError, ValueError):
+                    return None
+            def _sval(col: str) -> str:
+                v = row.get(col, "")
+                return "" if pd.isna(v) else str(v)
+            return {
+                "date":         _sval("date"),
+                "close":        _fval("close"),
+                "open":         _fval("open"),
+                "high":         _fval("high"),
+                "low":          _fval("low"),
+                "volume":       _fval("volume"),
+                "ma10d":        _fval("ma10d"),
+                "ma50d":        _fval("ma50d"),
+                "ma10m":        _fval("ma10m"),
+                "ma10m_updown": _sval("ma10m_updown"),
+                "inflection":   _sval("inflection"),
+                "per":          _fval("per"),
+                "pbr":          _fval("pbr"),
+                "market_cap":   _fval("market_cap"),
+            }
+        except Exception:
+            return {}
+
+    result: dict[str, list[dict]] = {"kospi200": [], "sp500": []}
+
+    for group_key, group_name, market, top_n in [
+        ("kospi200", "KOSPI200", "KR", top_n_kr),
+        ("sp500",    "SP500",    "US", top_n_us),
+    ]:
+        # period_table 에서 해당 그룹 종목 추출 → rank 기준 정렬
+        group_rows = [r for r in period_table if r["group_name"] == group_name]
+        # rank_map 기준 정렬 (rank 없으면 맨 뒤)
+        group_rows.sort(key=lambda r: rank_map.get(r["ticker"], 9999))
+        top_rows = group_rows[:top_n]
+
+        for pt_row in top_rows:
+            ticker = pt_row["ticker"]
+            daily = _latest_daily(market, ticker)
+            close = daily.get("close")
+            ma10m = daily.get("ma10m")
+            # MA10M 대비 현재가 괴리율
+            ma10m_gap = None
+            if close and ma10m and ma10m > 0:
+                ma10m_gap = round((close - ma10m) / ma10m * 100, 2)
+
+            result[group_key].append({
+                "ticker":       ticker,
+                "name":         pt_row["name"],
+                "rank":         rank_map.get(ticker),
+                "market":       market,
+                "currency":     pt_row["currency"],
+                "has_trades":   ticker in tickers_with_trades,
+                # 최신 일봉 지표
+                "date":         daily.get("date", ""),
+                "close":        close,
+                "ma10m":        ma10m,
+                "ma10m_updown": daily.get("ma10m_updown", ""),
+                "ma10m_gap":    ma10m_gap,
+                "inflection":   daily.get("inflection", ""),
+                "per":          daily.get("per"),
+                "pbr":          daily.get("pbr"),
+                "market_cap":   daily.get("market_cap"),
+                # 수익률 (period_returns)
+                "period_returns": pt_row.get("period_returns", {}),
+            })
+
+    return result
+
+
 def _build_period_table(cfg: config.Config) -> tuple[list[dict], list[str]]:
     """output/backtest/ 아래 모든 기간 디렉터리를 스캔해
     ticker × period → {type: return_pct} 테이블을 구성한다.
@@ -1156,10 +1265,11 @@ def _load_optimize_results(cfg: config.Config) -> dict[str, list[dict]]:
 
 def _load_ticker_prices(data_dir: Path, market: str, ticker: str,
                         months: int = 12) -> dict:
-    """ticker daily CSV 에서 최근 N개월 종가·10월MA 반환.
+    """ticker daily CSV 에서 최근 N개월 종가·거래량·이평선(10일/50일/10개월) 반환.
 
     Returns:
-        {"dates": [...], "closes": [...], "ma10m": [...]}
+        {"dates": [...], "closes": [...], "volumes": [...],
+         "ma10d": [...], "ma50d": [...], "ma10m": [...]}
         데이터 없으면 빈 dict 반환.
     """
     market_upper = market.upper()
@@ -1178,14 +1288,19 @@ def _load_ticker_prices(data_dir: Path, market: str, ticker: str,
         df = df[df["date"] >= cutoff]
         if df.empty:
             return {}
-        ma_col = "ma10m" if "ma10m" in df.columns else None
+
+        def _col(name: str) -> list:
+            if name not in df.columns:
+                return []
+            return [None if pd.isna(v) else round(float(v), 4) for v in df[name]]
+
         result: dict = {
             "dates": df["date"].tolist(),
-            "closes": [None if pd.isna(v) else round(float(v), 4) for v in df["close"]],
-            "ma10m": (
-                [None if pd.isna(v) else round(float(v), 4) for v in df[ma_col]]
-                if ma_col else []
-            ),
+            "closes": _col("close"),
+            "volumes": _col("volume"),
+            "ma10d": _col("ma10d"),
+            "ma50d": _col("ma50d"),
+            "ma10m": _col("ma10m"),
         }
         return result
     except Exception:
