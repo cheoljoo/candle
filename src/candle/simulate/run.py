@@ -24,8 +24,8 @@ def run(cfg: config.Config, on_date: date, use_ai: bool = True, debug: bool = Fa
              "기준일 시점의 시세 + 지표 (inflection·ma10m_updown으로 rule 신호 평가)"),
             ("output/simulate/manual_input.csv",
              "사용자 수동 입력 — date,ticker,action(buy/sell/hold),qty,reason (사용자가 편집)"),
-            ("ANTHROPIC_API_KEY (env, AI 사용 시)",
-             "Claude Opus 4.7 호출에 필요. 없으면 ai source skip"),
+            ("claude CLI (AI 사용 시)",
+             "`claude -p` 로 Claude Opus 4.7 호출. PATH 에 없으면 ai source skip"),
         ],
         outputs=[
             ("output/simulate/decisions.csv",

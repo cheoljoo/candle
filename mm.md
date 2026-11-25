@@ -1,24 +1,24 @@
-feat: 구성종목 변동 감지 노이즈 방지 강화 + KR ticker 선행 0 보존 일관화
+refactor: 하드코딩 비밀값을 .env 로 이전 + AI advisor 를 `claude -p` 로 전환
 
-## 변경 요약
+## 배경
+- Gmail 앱 비밀번호가 gmail_sender.py / gmail_etf/run.py 에 하드코딩돼 있었고 로그인이 거절되는 상태였음.
+- KRX_ID/KRX_PW 는 셸(.bashrc) 환경변수에만 의존, ANTHROPIC_API_KEY 는 없으면 AI 조언이 조용히 skip 되고 있었음.
 
-### src/candle/universe/build.py — 핵심 개선
-- `_STABLE_DAYS=5`, `_EXIT_DAYS=20` 상수 도입으로 판정 기준 명시화
-- **진입 판정**: 과거 스냅샷 전체에 단 한 번도 없었던 종목만 신규 진입으로 기록
-- **퇴출 판정**: 최근 `_EXIT_DAYS`(≈1개월) 동안 연속 부재 + 그 이전 `_STABLE_DAYS` 거래일에 안정적으로 존재했던 종목으로 한정 → 일시적 데이터 누락 오판 방지
-- 최초 부재일 기준으로 단 1회 기록(upsert 중복 방지)
-- 변동 비율 10% 이상 시 데이터 노이즈(fallback 오염)로 간주하여 기록 스킵
+## 변경
+- src/candle/env.py (신규): 프로젝트 루트 .env 를 os.environ 으로 로드(stdlib only, 기존 환경변수 우선).
+  get_gmail_credentials() 는 GMAIL_SENDER / GMAIL_APP_PASSWORD 가 없으면 RuntimeError.
+- src/candle/__init__.py: import 시 .env 자동 로드 → pykrx 가 KRX_ID/KRX_PW 를 환경변수로 읽음.
+- gmail_sender.py, src/candle/gmail_etf/run.py: 하드코딩 비밀번호/계정 제거, get_gmail_credentials() 사용.
+- .env.example (신규): GMAIL_SENDER, GMAIL_APP_PASSWORD, KRX_ID, KRX_PW 템플릿. .gitignore 에 .env 추가.
+- src/candle/simulate/ai_advisor.py: anthropic SDK/ANTHROPIC_API_KEY 제거, `claude -p` subprocess 호출로 전환
+  (json-schema 구조화 출력, --tools "" ). 기본 설정이면 MCP/스킬/CLAUDE.md 로드로 호출당 ~$3 가 들어
+  --disable-slash-commands --strict-mcp-config --setting-sources "" --max-budget-usd 0.5 적용(최소 호출 ~$0.01).
+  claude CLI 가 PATH 에 없을 때만 skip.
+- simulate/run.py, cli.py, universe/kospi200.py: 안내 문구/주석 갱신.
 
-### src/candle/storage/csv_io.py
-- post-read astype 방식 → `pd.read_csv(dtype={"ticker": str})` 방식으로 단순화
-- ticker 컬럼 없는 CSV에서도 안전하게 동작
+## 참고
+- 옛 Gmail 앱 비밀번호는 git 히스토리에 남아 있으므로 폐기하고 새로 발급 필요.
+- pyproject.toml 의 anthropic 의존성은 미사용이나 이번에는 유지.
 
-### src/candle/dashboard/render.py
-- `_load_membership_changes`: KR ticker csv 읽기 시 선행 0 복원 (`str.zfill(6)`)
-- instruments.csv → pykrx 순서로 종목명 fallback 보강
-- `_load_delisted`: name 컬럼 `astype(str)` 강제로 TypeError 방지
-
-### 기타
-- `config/runtime.yml`: backtest workers 8 → 3 (로컬 환경 기준 조정)
-- `claude/research_to_increase_stock_count.md`: type3_boost → type4 명칭 정정, price_guard 1.20 → 1.10
-
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QyPagQpBePnWDfC2XzoQk7

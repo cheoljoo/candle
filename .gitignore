@@ -14,3 +14,6 @@ wheels/
 
 # Collected stock data
 data/
+
+# Secrets
+.env

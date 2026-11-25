@@ -282,7 +282,7 @@ def backtest_all(
 @app.command()
 def simulate(
     today: Optional[str] = typer.Option(None, help="기준일 YYYY-MM-DD"),
-    use_ai: bool = typer.Option(True, "--ai/--no-ai", help="Claude API 사용 여부 (기본 ON, ANTHROPIC_API_KEY 없으면 자동 skip)"),
+    use_ai: bool = typer.Option(True, "--ai/--no-ai", help="claude -p 로 AI 조언 사용 여부 (기본 ON, claude CLI 없으면 자동 skip)"),
     debug: bool = typer.Option(False, "--debug", help="회사별 rule/AI 의사결정 진행 상황 출력"),
 ):
     """매일 1회 의사결정 (rule + AI + manual) → decisions.csv + trades.csv."""

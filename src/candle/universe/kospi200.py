@@ -1,6 +1,6 @@
 """KOSPI200 멤버십.
 
-pykrx 1.2.x 부터 KRX 인증이 필요한 endpoint 가 늘었고, KRX_ID/KRX_PW 환경변수가
+pykrx 1.2.x 부터 KRX 인증이 필요한 endpoint 가 늘었고, KRX_ID/KRX_PW(.env)가
 없으면 빈 응답 + stdout/logging 노이즈를 토함. 그래서 fallback 순서:
 
   1) pykrx (최대 1번만 시도, 노이즈 억제)

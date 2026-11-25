@@ -22,6 +22,8 @@ from pathlib import Path
 
 import yaml
 
+from candle.env import get_gmail_credentials
+
 
 # ── 설정 로드 ────────────────────────────────────────────────────────────────
 _CONFIG_DIR = Path(__file__).parent / "config"
@@ -349,8 +351,7 @@ def main():
     recipients  = cfg.get("recipients", [])
     dashboard_url = args.dashboard_url or cfg.get("dashboard_url", "")
 
-    sender_email    = "cheoljoo@gmail.com"
-    sender_password = "dytf xplz hjea dhwj"  # Gmail app-specific password
+    sender_email, sender_password = get_gmail_credentials()  # .env
 
     # ── 본문 결정 ──────────────────────────────────────────────────────────
     html_body: str | None = None

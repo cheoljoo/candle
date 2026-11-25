@@ -31,6 +31,7 @@ from typing import Any
 import pandas as pd
 
 from .. import config
+from ..env import get_gmail_credentials
 from ..io_report import announce
 from ..storage import csv_io, paths
 
@@ -41,8 +42,7 @@ _USER_ETF_FILENAME = "etf_user.json"
 _HISTORY_FILENAME = "gmail_etf_history.json"
 
 # SMTP 발송 설정 (gmail_sender.py 와 동일)
-_SMTP_SENDER = "cheoljoo@gmail.com"
-_SMTP_PASSWORD = "dytf xplz hjea dhwj"
+# 계정 정보는 프로젝트 루트 .env (GMAIL_SENDER / GMAIL_APP_PASSWORD) 에서 읽는다.
 
 
 def _send_reply_smtp(to_email: str, orig_subject: str, body: str, owner: str = "") -> bool:
@@ -55,13 +55,14 @@ def _send_reply_smtp(to_email: str, orig_subject: str, body: str, owner: str = "
     to_header = ", ".join(to_list)
     try:
         msg = MIMEMultipart()
-        msg["From"] = _SMTP_SENDER
+        smtp_sender, smtp_password = get_gmail_credentials()
+        msg["From"] = smtp_sender
         msg["To"] = to_header
         msg["Subject"] = subject
         msg.attach(MIMEText(body, "plain", "utf-8"))
         with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
-            server.login(_SMTP_SENDER, _SMTP_PASSWORD)
-            server.sendmail(_SMTP_SENDER, to_list, msg.as_string())
+            server.login(smtp_sender, smtp_password)
+            server.sendmail(smtp_sender, to_list, msg.as_string())
         log.info("[gmail_etf] 답장 발송 완료 → %s", to_header)
         return True
     except Exception as e:

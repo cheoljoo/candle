@@ -1,22 +1,17 @@
-"""AI advisor — Claude Opus 4.7 + prompt caching.
+"""AI advisor — `claude -p` (Claude Code CLI, 구독 로그인 사용; API 키 불필요).
 
 매일 universe의 종목들에 대해 buy/sell/hold 의견을 받아 decisions 형태로 반환.
-ANTHROPIC_API_KEY 환경변수가 없으면 전체 호출 skip.
-
-Prompt caching 전략:
-- 시스템 프롬프트(역할/스키마) → 가장 안정 → cache_control on system block
-- ticker별 호출은 종목 메타·최근 60거래일 시세를 system 다음 user 블록 첫 부분에 넣고 cache_control 추가
-- 오늘의 룰 시그널 + 질문은 마지막 user 블록 (캐시 X)
+claude CLI 가 PATH 에 없으면 전체 호출 skip.
 """
 from __future__ import annotations
 
 import json
 import logging
-import os
+import shutil
+import subprocess
 import uuid
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 
@@ -26,6 +21,9 @@ from ..storage import csv_io, paths
 log = logging.getLogger(__name__)
 
 MODEL_ID = "claude-opus-4-7"
+CLAUDE_BIN = "claude"
+TIMEOUT_SEC = 300
+MAX_BUDGET_USD = 0.5  # 종목 1건당 상한 (정상 호출은 ~$0.01)
 
 SYSTEM_PROMPT = """You are a disciplined swing-trading analyst.
 Based ONLY on the provided indicators (last 60 trading days, fundamentals, rule signals),
@@ -47,12 +45,37 @@ output ONE JSON object matching this schema:
 
 Always include reasons_buy AND reasons_sell (case for and against).
 Do not invent data. Output only the JSON, no preamble.
-Do not use any sampling-related instructions; you have no temperature control on Opus 4.7.
 """
 
 
-def _have_api_key() -> bool:
-    return bool(os.environ.get("ANTHROPIC_API_KEY"))
+
+_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "ticker": {"type": "string"},
+        "action": {"type": "string", "enum": ["buy", "sell", "hold"]},
+        "confidence": {"type": "number"},
+        "reasons_buy": {"type": "array", "items": {"type": "string"}},
+        "reasons_sell": {"type": "array", "items": {"type": "string"}},
+        "key_signals": {
+            "type": "object",
+            "properties": {
+                "ma10m_updown": {"type": ["string", "null"]},
+                "inflection": {"type": ["string", "null"]},
+                "rank_in_group": {"type": ["integer", "null"]},
+            },
+            "required": ["ma10m_updown", "inflection", "rank_in_group"],
+            "additionalProperties": False,
+        },
+        "risks": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["ticker", "action", "confidence",
+                 "reasons_buy", "reasons_sell", "key_signals", "risks"],
+    "additionalProperties": False,
+}
+
+def _have_claude_cli() -> bool:
+    return shutil.which(CLAUDE_BIN) is not None
 
 
 def run_for_universe(cfg: config.Config, inst: pd.DataFrame, on_date: date) -> list[dict]:
@@ -62,17 +85,10 @@ def run_for_universe(cfg: config.Config, inst: pd.DataFrame, on_date: date) -> l
     """
     if inst.empty:
         return []
-    if not _have_api_key():
-        log.info("ANTHROPIC_API_KEY 없음 → AI advisor skip")
+    if not _have_claude_cli():
+        log.info("claude CLI 없음 → AI advisor skip")
         return []
 
-    try:
-        import anthropic
-    except ImportError:
-        log.warning("anthropic SDK 미설치 → AI advisor skip")
-        return []
-
-    client = anthropic.Anthropic()
     cache_dir = cfg.output_dir / "ai_cache" / on_date.isoformat()
     cache_dir.mkdir(parents=True, exist_ok=True)
 
@@ -96,7 +112,7 @@ def run_for_universe(cfg: config.Config, inst: pd.DataFrame, on_date: date) -> l
             continue
 
         try:
-            payload = _ask_claude(client, row, recent, on_date)
+            payload = _ask_claude(row, recent, on_date)
         except Exception as e:
             log.warning(f"AI advisor {ticker} 실패: {e}")
             continue
@@ -141,9 +157,8 @@ def _summarize_reasons(payload: dict) -> str:
     return " | ".join(parts) or "(no reason)"
 
 
-def _ask_claude(client: Any, instrument_row: pd.Series, recent: pd.DataFrame,
-                on_date: date) -> dict | None:
-    """ticker 한 종목에 대해 Claude에 질의. JSON 객체 반환."""
+def _ask_claude(instrument_row: pd.Series, recent: pd.DataFrame, on_date: date) -> dict | None:
+    """ticker 한 종목에 대해 `claude -p` 로 질의. JSON 객체 반환."""
     ticker = str(instrument_row["ticker"])
     name = str(instrument_row.get("name", ""))
     group = str(instrument_row.get("group_name", ""))
@@ -163,79 +178,41 @@ def _ask_claude(client: Any, instrument_row: pd.Series, recent: pd.DataFrame,
         "close": float(pd.to_numeric(cur.get("close"), errors="coerce") or 0.0),
     }
 
-    # System: cached. User: meta + 60d 시세 → cached. + 오늘의 질문 (uncached).
-    response = client.messages.create(
-        model=MODEL_ID,
-        max_tokens=2000,
-        system=[
-            {"type": "text",
-             "text": SYSTEM_PROMPT,
-             "cache_control": {"type": "ephemeral"}},
-        ],
-        thinking={"type": "adaptive"},
-        output_config={
-            "effort": "medium",
-            "format": {
-                "type": "json_schema",
-                "schema": {
-                    "type": "object",
-                    "properties": {
-                        "ticker": {"type": "string"},
-                        "action": {"type": "string", "enum": ["buy", "sell", "hold"]},
-                        "confidence": {"type": "number"},
-                        "reasons_buy": {"type": "array", "items": {"type": "string"}},
-                        "reasons_sell": {"type": "array", "items": {"type": "string"}},
-                        "key_signals": {
-                            "type": "object",
-                            "properties": {
-                                "ma10m_updown": {"type": ["string", "null"]},
-                                "inflection": {"type": ["string", "null"]},
-                                "rank_in_group": {"type": ["integer", "null"]},
-                            },
-                            "required": ["ma10m_updown", "inflection", "rank_in_group"],
-                            "additionalProperties": False,
-                        },
-                        "risks": {"type": "array", "items": {"type": "string"}},
-                    },
-                    "required": ["ticker", "action", "confidence",
-                                 "reasons_buy", "reasons_sell", "key_signals", "risks"],
-                    "additionalProperties": False,
-                },
-            },
-        },
-        messages=[{
-            "role": "user",
-            "content": [
-                {"type": "text",
-                 "text": (
-                    f"Ticker: {ticker} ({name})\n"
-                    f"Group: {group}, Currency: {currency}\n"
-                    f"Last 60 trading days (date, open, high, low, close, volume, ma10d, ma50d, ma10m, "
-                    f"ma10m_updown, inflection, rank_in_group, per, pbr):\n"
-                    f"{json.dumps(series_rows, ensure_ascii=False)}"
-                 ),
-                 "cache_control": {"type": "ephemeral"}},
-                {"type": "text",
-                 "text": (
-                    f"Today is {on_date.isoformat()}. Today's snapshot: {json.dumps(rule_today)}.\n"
-                    "Decide: buy / sell / hold for tomorrow's open. Output JSON only."
-                 )},
-            ],
-        }],
+    prompt = (
+        f"Ticker: {ticker} ({name})\n"
+        f"Group: {group}, Currency: {currency}\n"
+        f"Last 60 trading days (date, open, high, low, close, volume, ma10d, ma50d, ma10m, "
+        f"ma10m_updown, inflection, rank_in_group, per, pbr):\n"
+        f"{json.dumps(series_rows, ensure_ascii=False)}\n\n"
+        f"Today is {on_date.isoformat()}. Today's snapshot: {json.dumps(rule_today)}.\n"
+        "Decide: buy / sell / hold for tomorrow's open. Output JSON only."
     )
-
-    text = next((b.text for b in response.content if b.type == "text"), None)
-    if not text:
+    cmd = [
+        CLAUDE_BIN, "-p",
+        "--model", MODEL_ID,
+        "--system-prompt", SYSTEM_PROMPT,
+        "--tools", "",
+        "--no-session-persistence",
+        "--disable-slash-commands",       # 스킬/명령 로드 차단 (토큰·비용 절감)
+        "--strict-mcp-config",            # MCP 서버 로드 차단
+        "--setting-sources", "",          # user/project 설정(CLAUDE.md 등) 로드 차단
+        "--max-budget-usd", str(MAX_BUDGET_USD),
+        "--output-format", "json",
+        "--json-schema", json.dumps(_SCHEMA),
+    ]
+    proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=TIMEOUT_SEC)
+    if proc.returncode != 0:
+        log.warning(f"AI {ticker}: claude -p 실패 rc={proc.returncode}: {proc.stderr.strip()[:200]}")
         return None
     try:
-        payload = json.loads(text)
-    except json.JSONDecodeError:
+        envelope = json.loads(proc.stdout)
+        payload = envelope.get("structured_output")
+        if payload is None:
+            payload = json.loads(envelope.get("result", ""))
+    except (json.JSONDecodeError, TypeError):
         log.warning(f"AI {ticker}: JSON decode 실패")
         return None
-    payload["_usage"] = {
-        "input_tokens": response.usage.input_tokens,
-        "output_tokens": response.usage.output_tokens,
-        "cache_creation_input_tokens": getattr(response.usage, "cache_creation_input_tokens", 0),
-        "cache_read_input_tokens": getattr(response.usage, "cache_read_input_tokens", 0),
-    }
+    if not isinstance(payload, dict):
+        return None
+    payload["_usage"] = envelope.get("usage", {})
     return payload
