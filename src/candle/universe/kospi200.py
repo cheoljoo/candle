@@ -23,7 +23,11 @@ def fetch_members(as_of: date) -> pd.DataFrame:
     df = _try_pykrx(as_of)
     if not df.empty:
         return df
-    log.info("pykrx KOSPI200 미사용 → FinanceDataReader fallback (시총 top 200)")
+    log.info("pykrx KOSPI200 미사용 → Naver 시총 top 200 fallback")
+    df = _fallback_naver_top200()
+    if not df.empty:
+        return df
+    log.info("Naver fallback 실패 → FinanceDataReader fallback (시총 top 200)")
     return _fallback_fdr_top200()
 
 
@@ -62,6 +66,39 @@ def _try_pykrx(as_of: date) -> pd.DataFrame:
                 name = ""
             rows.append({"ticker": t, "name": name})
     return pd.DataFrame(rows)
+
+
+def _fallback_naver_top200() -> pd.DataFrame:
+    """Naver 모바일 시총 순위 API 의 KOSPI 보통주 top 200 (로그인 불필요)."""
+    import requests
+
+    out: list[dict] = []
+    try:
+        for page in range(1, 6):
+            r = requests.get(
+                "https://m.stock.naver.com/api/stocks/marketValue/KOSPI",
+                params={"page": page, "pageSize": 100},
+                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=15,
+            )
+            r.raise_for_status()
+            stocks = r.json().get("stocks", [])
+            if not stocks:
+                break
+            for s in stocks:
+                code = str(s.get("itemCode", ""))
+                # 보통주만 (우선주 코드는 끝자리가 0이 아님), ETF/ETN 제외
+                if s.get("stockEndType") == "stock" and len(code) == 6 and code.endswith("0"):
+                    out.append({"ticker": code, "name": s.get("stockName", "")})
+            if len(out) >= 200:
+                break
+    except Exception as e:
+        log.warning(f"Naver 시총 순위 조회 실패: {e}")
+        return pd.DataFrame(columns=["ticker", "name"])
+
+    df = pd.DataFrame(out).head(200)
+    log.info(f"KOSPI200 Naver fallback: 시총 top 200 ({len(df)} 종목)")
+    return df.reset_index(drop=True)
 
 
 def _fallback_fdr_top200() -> pd.DataFrame:

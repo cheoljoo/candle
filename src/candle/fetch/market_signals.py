@@ -24,6 +24,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from ..universe._quiet import quiet_pykrx
+
 log = logging.getLogger(__name__)
 
 # 퍼센타일 기반 임계값 (고정값 대신 역사적 분포 사용)
@@ -68,7 +70,8 @@ def _fetch_program_trading_one_day(trd_dd: str, mkt_id: str = "STK") -> dict | N
                     return pd.DataFrame()
                 return pd.DataFrame(result["output"])
 
-        df = _ProgramTrading().fetch(trd_dd, trd_dd, mkt_id)
+        with quiet_pykrx():
+            df = _ProgramTrading().fetch(trd_dd, trd_dd, mkt_id)
         if df.empty:
             return None
 
@@ -96,7 +99,8 @@ def _get_trading_days(start: date, end: date) -> list[date]:
         from pykrx import stock
         s = start.strftime("%Y%m%d")
         e = end.strftime("%Y%m%d")
-        df = stock.get_index_ohlcv(s, e, "1001")  # 1001 = KOSPI
+        with quiet_pykrx():
+            df = stock.get_index_ohlcv(s, e, "1001")  # 1001 = KOSPI
         if df is None or df.empty:
             return []
         return [d.date() for d in df.index]
@@ -174,9 +178,13 @@ def fetch_investor_trading(
         DataFrame: date + 금융투자, 보험, 투신, 사모, 은행, 기타금융, 연기금, 기타법인, 개인, 외국인, 기타외국인
     """
     try:
-        from pykrx import stock
-    except ImportError:
-        log.error("pykrx 미설치")
+        # import 시점에 KRX 로그인이 수행됨 → 로그인 응답 오류도 여기서 터진다
+        with quiet_pykrx():
+            from pykrx import stock
+    except Exception as exc:
+        log.warning("pykrx 사용 불가, 저장된 데이터 사용: %s", exc)
+        if save_path and save_path.exists():
+            return pd.read_csv(save_path)
         return pd.DataFrame()
 
     s = start.strftime("%Y%m%d")
@@ -187,7 +195,8 @@ def fetch_investor_trading(
         existing = pd.read_csv(save_path)
 
     try:
-        df = stock.get_market_trading_value_by_date(s, e, market, detail=True)
+        with quiet_pykrx():
+            df = stock.get_market_trading_value_by_date(s, e, market, detail=True)
     except Exception as exc:
         log.warning("투자자별 매매 수집 실패: %s", exc)
         return existing
@@ -224,9 +233,13 @@ def fetch_kospi_index(
         DataFrame: date, close
     """
     try:
-        from pykrx import stock
-    except ImportError:
-        log.error("pykrx 미설치")
+        # import 시점에 KRX 로그인이 수행됨 → 로그인 응답 오류도 여기서 터진다
+        with quiet_pykrx():
+            from pykrx import stock
+    except Exception as exc:
+        log.warning("pykrx 사용 불가, 저장된 데이터 사용: %s", exc)
+        if save_path and save_path.exists():
+            return pd.read_csv(save_path)
         return pd.DataFrame()
 
     existing = pd.DataFrame()
@@ -236,7 +249,8 @@ def fetch_kospi_index(
     s = start.strftime("%Y%m%d")
     e = end.strftime("%Y%m%d")
     try:
-        raw = stock.get_index_ohlcv(s, e, "1001")  # 1001 = KOSPI
+        with quiet_pykrx():
+            raw = stock.get_index_ohlcv(s, e, "1001")  # 1001 = KOSPI
     except Exception as exc:
         log.warning("KOSPI 지수 수집 실패: %s", exc)
         return existing

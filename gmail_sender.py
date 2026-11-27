@@ -22,7 +22,7 @@ from pathlib import Path
 
 import yaml
 
-from candle.env import get_gmail_credentials
+from candle.env import get_gmail_credentials, load_env
 
 
 # ── 설정 로드 ────────────────────────────────────────────────────────────────
@@ -34,6 +34,34 @@ def _load_recipients() -> dict:
         return {"owner": "cheoljoo@gmail.com", "recipients": [], "dashboard_url": ""}
     with p.open(encoding="utf-8") as f:
         return yaml.safe_load(f) or {}
+
+
+# ── HTML 테마 (light 기본 + dark) ─────────────────────────────────────────────
+# light 색은 각 요소의 inline style, dark 색은 아래 media query 가 class 로 덮어쓴다.
+# prefers-color-scheme 를 무시하는 클라이언트(Gmail 등)는 light 로 보이거나 자체 변환한다.
+_DARK_RULES = {
+    "c-page":       "background:#0f172a !important;color:#e2e8f0 !important",
+    "c-card":       "background:#1e293b !important",
+    "c-text":       "color:#e2e8f0 !important",
+    "c-muted":      "color:#94a3b8 !important",
+    "c-header":     "background:#1e3a8a !important",
+    "c-footer":     "background:#111c33 !important;border-color:#334155 !important",
+    "c-line":       "border-color:#334155 !important",
+    "c-buy":        "color:#6ee7b7 !important",
+    "c-sell":       "color:#fda4af !important",
+    "c-buy-head":   "background:#14352a !important",
+    "c-sell-head":  "background:#3f1d2b !important",
+    "c-buy-badge":  "background:#14532d !important;color:#bbf7d0 !important",
+    "c-sell-badge": "background:#881337 !important;color:#fecdd3 !important",
+}
+_THEME_HEAD = (
+    '<meta name="color-scheme" content="light dark">'
+    '<meta name="supported-color-schemes" content="light dark">'
+    '<style>:root{color-scheme:light dark;supported-color-schemes:light dark;}'
+    '@media (prefers-color-scheme: dark){'
+    + "".join(f".{name}{{{css};}}" for name, css in _DARK_RULES.items())
+    + '}</style>'
+)
 
 
 # ── 의사결정 본문 자동 생성 ───────────────────────────────────────────────────
@@ -174,12 +202,12 @@ def _build_html_body_from_decisions(decisions_json_path: str, dashboard_url: str
             price_str = f"{info['price']:,.0f}" if info["price"] else "-"
             types_str = " · ".join(sorted(set(info["types"])))
             rows.append(
-                f'<tr style="border-bottom:1px solid {border};">'
-                f'<td style="padding:8px 10px;font-weight:600;color:{color};">'
-                f'{info["name"]}<br><span style="font-weight:400;font-size:12px;color:#64748b;">'
+                f'<tr class="c-line" style="border-bottom:1px solid {border};">'
+                f'<td class="c-{action}" style="padding:8px 10px;font-weight:600;color:{color};">'
+                f'{info["name"]}<br><span class="c-muted" style="font-weight:400;font-size:12px;color:#64748b;">'
                 f'{tk} | {info["group"]}{rank_str}</span></td>'
-                f'<td style="padding:8px 10px;text-align:right;color:{color};font-weight:600;">{price_str}</td>'
-                f'<td style="padding:8px 10px;font-size:12px;color:#475569;">{types_str}</td>'
+                f'<td class="c-{action}" style="padding:8px 10px;text-align:right;color:{color};font-weight:600;">{price_str}</td>'
+                f'<td class="c-muted" style="padding:8px 10px;font-size:12px;color:#475569;">{types_str}</td>'
                 f'</tr>'
             )
         return "".join(rows)
@@ -193,20 +221,20 @@ def _build_html_body_from_decisions(decisions_json_path: str, dashboard_url: str
         head_bg   = "#f0fdf4" if action == "buy" else "#fff1f2"
         if not rows_html:
             return (f'<div style="margin-bottom:24px;">'
-                    f'<h2 style="font-size:16px;font-weight:700;margin:0 0 8px;">{title}</h2>'
-                    f'<p style="color:#94a3b8;font-size:13px;">신호 없음</p></div>')
+                    f'<h2 class="c-text" style="font-size:16px;font-weight:700;margin:0 0 8px;">{title}</h2>'
+                    f'<p class="c-muted" style="color:#94a3b8;font-size:13px;">신호 없음</p></div>')
         return (
             f'<div style="margin-bottom:24px;">'
-            f'<h2 style="font-size:16px;font-weight:700;margin:0 0 8px;">'
+            f'<h2 class="c-text" style="font-size:16px;font-weight:700;margin:0 0 8px;">'
             f'{title} '
-            f'<span style="background:{badge_bg};color:{badge_col};font-size:12px;'
+            f'<span class="c-{action}-badge" style="background:{badge_bg};color:{badge_col};font-size:12px;'
             f'padding:2px 8px;border-radius:9999px;font-weight:600;">{count}종목</span></h2>'
-            f'<table style="width:100%;border-collapse:collapse;font-size:13px;'
+            f'<table class="c-line" style="width:100%;border-collapse:collapse;font-size:13px;'
             f'border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">'
-            f'<thead><tr style="background:{head_bg};">'
-            f'<th style="text-align:left;padding:8px 10px;color:#475569;">종목</th>'
-            f'<th style="text-align:right;padding:8px 10px;color:#475569;">현재가</th>'
-            f'<th style="text-align:left;padding:8px 10px;color:#475569;">전략</th>'
+            f'<thead><tr class="c-{action}-head" style="background:{head_bg};">'
+            f'<th class="c-muted" style="text-align:left;padding:8px 10px;color:#475569;">종목</th>'
+            f'<th class="c-muted" style="text-align:right;padding:8px 10px;color:#475569;">현재가</th>'
+            f'<th class="c-muted" style="text-align:left;padding:8px 10px;color:#475569;">전략</th>'
             f'</tr></thead>'
             f'<tbody>{rows_html}</tbody>'
             f'</table></div>'
@@ -216,10 +244,10 @@ def _build_html_body_from_decisions(decisions_json_path: str, dashboard_url: str
     sell_section = _section_html("📉 SELL 신호", len(sell_map), sell_rows, "sell")
 
     type_desc_rows = "".join(
-        f'<tr style="border-bottom:1px solid #f1f5f9;">'
-        f'<td style="padding:5px 10px;font-family:monospace;font-size:12px;color:#0f172a;'
+        f'<tr class="c-line" style="border-bottom:1px solid #f1f5f9;">'
+        f'<td class="c-text" style="padding:5px 10px;font-family:monospace;font-size:12px;color:#0f172a;'
         f'white-space:nowrap;">{code}</td>'
-        f'<td style="padding:5px 10px;font-size:12px;color:#475569;">{desc}</td>'
+        f'<td class="c-muted" style="padding:5px 10px;font-size:12px;color:#475569;">{desc}</td>'
         f'</tr>'
         for code, desc in _TYPE_DESC.items()
     )
@@ -232,14 +260,14 @@ def _build_html_body_from_decisions(decisions_json_path: str, dashboard_url: str
 
     html = f"""<!DOCTYPE html>
 <html lang="ko">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-<body style="margin:0;padding:0;background:#f8fafc;font-family:ui-sans-serif,system-ui,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;color:#1e293b;">
-<table width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{_THEME_HEAD}</head>
+<body class="c-page" style="margin:0;padding:0;background:#f8fafc;font-family:ui-sans-serif,system-ui,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;color:#1e293b;">
+<table class="c-page" width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;">
 <tr><td align="center" style="padding:24px 16px;">
-<table width="640" cellpadding="0" cellspacing="0" style="max-width:640px;width:100%;background:#fff;border-radius:12px;box-shadow:0 1px 4px rgba(0,0,0,.08);overflow:hidden;">
+<table class="c-card" width="640" cellpadding="0" cellspacing="0" style="max-width:640px;width:100%;background:#fff;border-radius:12px;box-shadow:0 1px 4px rgba(0,0,0,.08);overflow:hidden;">
 
   <!-- Header -->
-  <tr><td style="background:#1e40af;padding:24px 28px;">
+  <tr><td class="c-header" style="background:#1e40af;padding:24px 28px;">
     <div style="font-size:22px;font-weight:700;color:#fff;">🕯️ Candle 투자 리포트</div>
     <div style="font-size:13px;color:#bfdbfe;margin-top:4px;">기준일 {today_str}</div>
     {f'<div style="margin-top:12px;">{dashboard_btn}</div>' if dashboard_url else ""}
@@ -252,21 +280,21 @@ def _build_html_body_from_decisions(decisions_json_path: str, dashboard_url: str
 
     <!-- 전략 설명 -->
     <div style="margin-top:8px;">
-      <h3 style="font-size:14px;font-weight:600;color:#475569;margin:0 0 8px;">전략 설명</h3>
-      <table style="width:100%;border-collapse:collapse;font-size:13px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
+      <h3 class="c-muted" style="font-size:14px;font-weight:600;color:#475569;margin:0 0 8px;">전략 설명</h3>
+      <table class="c-line" style="width:100%;border-collapse:collapse;font-size:13px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
         <tbody>{type_desc_rows}</tbody>
       </table>
     </div>
 
-    <p style="margin-top:20px;font-size:12px;color:#94a3b8;">
+    <p class="c-muted" style="margin-top:20px;font-size:12px;color:#94a3b8;">
       * type3(적립식) 신호는 요약에서 제외됩니다.<br>
       * 상세 내용은 대시보드에서 확인하세요.
     </p>
   </td></tr>
 
   <!-- Footer -->
-  <tr><td style="background:#f1f5f9;padding:14px 28px;border-top:1px solid #e2e8f0;">
-    <p style="margin:0;font-size:11px;color:#94a3b8;">
+  <tr><td class="c-footer" style="background:#f1f5f9;padding:14px 28px;border-top:1px solid #e2e8f0;">
+    <p class="c-muted" style="margin:0;font-size:11px;color:#94a3b8;">
       Candle 자동 발송 · {today_str} · 문의: cheoljoo@gmail.com
     </p>
   </td></tr>
@@ -279,48 +307,113 @@ def _build_html_body_from_decisions(decisions_json_path: str, dashboard_url: str
     return html
 
 
+# ── 첨부 파일 ────────────────────────────────────────────────────────────────
+_SECRET_KEYS = ("GMAIL_APP_PASSWORD", "KRX_PW", "KRX_ID", "SUDO_PASSWD")
+
+
+def _read_attachment(path: str) -> bytes:
+    """첨부할 파일 내용. 로그에 .env 비밀값이 찍혀 있으면 가린다."""
+    data = Path(path).read_bytes()
+    for key in _SECRET_KEYS:
+        value = os.environ.get(key, "")
+        if len(value) >= 4:
+            data = data.replace(value.encode("utf-8"), b"***")
+    return data
+
+
+def _run_logs(market: str) -> list[str]:
+    """이번 실행의 로그 파일 목록.
+
+    candle.sh 로 실행하면 candle-v2-{market}.log 하나에 전체(stderr 포함)가 담긴다.
+    make 를 직접 실행해 그 파일이 단계별 로그보다 오래됐으면 단계별 로그를 첨부한다.
+    """
+    root = Path(__file__).parent
+    names = ["v2-fetch", "v2-analyze", "v2-backtest", "v2-market-signals"]
+    steps = [root / f"{n}-{market}.log" for n in names]
+    steps += [root / "v2-simulate.log", root / "v2-dashboard.log"]
+    if market == "kr":
+        steps.insert(0, root / "v2-gmail-etf.log")
+    steps = [p for p in steps if p.exists()]
+    full = root / f"candle-v2-{market}.log"
+    if full.exists() and all(full.stat().st_mtime >= p.stat().st_mtime for p in steps):
+        return [str(full)]
+    return [str(p) for p in steps]
+
+
 # ── 메일 발송 ─────────────────────────────────────────────────────────────────
+def _build_message(
+    sender_email: str,
+    to_email: str,
+    subject: str,
+    body: str,
+    attachment_paths: list[str],
+    html_body: str | None,
+) -> MIMEMultipart:
+    """html_body 가 있으면 multipart/alternative 로 구성."""
+    msg = MIMEMultipart("mixed")
+    msg["From"] = sender_email
+    msg["To"] = to_email
+    msg["Subject"] = subject
+
+    if html_body:
+        alt = MIMEMultipart("alternative")
+        alt.attach(MIMEText(body, "plain", "utf-8"))
+        alt.attach(MIMEText(html_body, "html", "utf-8"))
+        msg.attach(alt)
+    else:
+        msg.attach(MIMEText(body, "plain", "utf-8"))
+
+    for path in attachment_paths:
+        if not os.path.exists(path):
+            continue
+        part = MIMEBase("text", "plain", charset="utf-8")
+        part.set_payload(_read_attachment(path))
+        encoders.encode_base64(part)
+        part.add_header("Content-Disposition", "attachment",
+                        filename=("utf-8", "", os.path.basename(path)))
+        msg.attach(part)
+    return msg
+
+
 def _send_one(
     sender_email: str,
     sender_password: str,
     to_email: str,
     subject: str,
     body: str,
-    attachment_path: str | None,
+    attachment_paths: list[str],
     html_body: str | None = None,
 ) -> bool:
-    """수신자 1인에게 메일 발송. html_body 가 있으면 multipart/alternative 로 발송."""
+    """Gmail SMTP 로 수신자 1인에게 발송."""
     try:
-        msg = MIMEMultipart("mixed")
-        msg["From"] = sender_email
-        msg["To"] = to_email
-        msg["Subject"] = subject
-
-        if html_body:
-            alt = MIMEMultipart("alternative")
-            alt.attach(MIMEText(body, "plain", "utf-8"))
-            alt.attach(MIMEText(html_body, "html", "utf-8"))
-            msg.attach(alt)
-        else:
-            msg.attach(MIMEText(body, "plain", "utf-8"))
-
-        if attachment_path and os.path.exists(attachment_path):
-            with open(attachment_path, "rb") as f:
-                part = MIMEBase("application", "octet-stream")
-                part.set_payload(f.read())
-            encoders.encode_base64(part)
-            filename = os.path.basename(attachment_path)
-            part.add_header("Content-Disposition", "attachment",
-                            filename=("utf-8", "", filename))
-            msg.attach(part)
-
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
+        msg = _build_message(sender_email, to_email, subject, body, attachment_paths, html_body)
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60) as server:
             server.login(sender_email, sender_password)
             server.send_message(msg)
         return True
     except Exception as e:
         print(f"  [ERROR] {to_email} 발송 실패: {e}")
         return False
+
+
+def _send_relay(
+    relay: dict,
+    to_list: list[str],
+    subject: str,
+    body: str,
+    attachment_paths: list[str],
+    html_body: str | None = None,
+) -> None:
+    """사내 SMTP 릴레이(인증 없음, sage-wiki mail_util 방식)로 발송. 실패해도 계속 진행."""
+    for to_email in to_list:
+        try:
+            msg = _build_message(relay["sender"], to_email, subject, body,
+                                 attachment_paths, html_body)
+            with smtplib.SMTP(relay["host"], int(relay.get("port", 25)), timeout=60) as server:
+                server.send_message(msg)
+            print(f"[relay]  → {to_email} ... OK")
+        except Exception as e:
+            print(f"[relay]  [ERROR] {to_email} 발송 실패: {e}")
 
 
 # ── main ──────────────────────────────────────────────────────────────────────
@@ -332,7 +425,11 @@ def main():
                         help="메일 발송 활성화 값 (빈값/미지정이면 즉시 종료). 예: YES     default:보냄")
     parser.add_argument("--subject",  default="[candle] 투자 리포트", help="메일 제목")
     parser.add_argument("--body-file", default=None, help="본문 파일 경로 (--decisions-json 없을 때 사용)")
-    parser.add_argument("--attach-file", default=None, help="첨부 파일 경로 (선택)")
+    parser.add_argument("--attach-file", action="append", default=[], help="첨부 파일 경로 (여러 번 지정 가능)")
+    parser.add_argument("--attach-logs", action="append", default=[], choices=["kr", "us"],
+                        help="해당 시장 실행 로그 첨부 (owner 에게만)")
+    parser.add_argument("--relay", action="store_true",
+                        help="사내 SMTP 릴레이로도 발송 (config/recipients.yml 의 relay)")
     parser.add_argument("--decisions-json", default=None,
                         help="decisions.json 경로 — 의사결정 요약 본문 자동 생성")
     parser.add_argument("--dashboard-url", default=None,
@@ -345,6 +442,12 @@ def main():
     if (not args.sendmail) or (args.sendmail.strip() != 'YES'):
         print("[mail] SENDMAIL 값 없음 — 메일 발송 건너뜀")
         return
+
+    # 안전장치: .env 의 MAIL_ONLY_ME=1 이면 --only-me 가 없어도 owner 에게만 발송
+    load_env()
+    if os.environ.get("MAIL_ONLY_ME", "").strip() == "1" and not args.only_me:
+        print("[mail] MAIL_ONLY_ME=1 → owner 에게만 발송 (.env)")
+        args.only_me = True
 
     cfg = _load_recipients()
     owner       = cfg.get("owner", "cheoljoo@gmail.com")
@@ -378,17 +481,30 @@ def main():
         print(f"[mail] 수신자 {len(to_list)}명: {owner} + {len(recipients)}명 (중복 제거 후)")
 
     # ── 개별 발송 ──────────────────────────────────────────────────────────
+    # 첨부(로그)는 owner 에게만 보낸다. 다른 수신자에게는 본문만.
+    attachments = list(args.attach_file)
+    for market in args.attach_logs:
+        attachments += [p for p in _run_logs(market) if p not in attachments]
+    if attachments:
+        print(f"[mail] 첨부(owner 만): {', '.join(os.path.basename(p) for p in attachments)}")
+
     ok = fail = 0
     for to_email in to_list:
         print(f"[mail]   → {to_email} ...", end=" ", flush=True)
-        if _send_one(sender_email, sender_password, to_email,
-                     args.subject, body, args.attach_file, html_body):
+        if _send_one(sender_email, sender_password, to_email, args.subject, body,
+                     attachments if to_email == owner else [], html_body):
             print("OK")
             ok += 1
         else:
             fail += 1
 
     print(f"[mail] 완료 — 성공 {ok} / 실패 {fail}")
+
+    # ── 사내 릴레이 발송 ───────────────────────────────────────────────────
+    relay = cfg.get("relay") or {}
+    if args.relay and relay.get("host"):
+        relay_to = [owner] if args.only_me else relay.get("recipients") or [owner]
+        _send_relay(relay, relay_to, args.subject, body, attachments, html_body)
 
 
 if __name__ == "__main__":

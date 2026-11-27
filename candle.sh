@@ -5,7 +5,7 @@
 #   ./candle.sh us     - 미국장 종료 후 파이프라인 (v2-all-us, ~09:00 KST)
 export PATH=$HOME/.local/bin:$PATH
 
-CANDLE_DIR="/home/cheoljoo/code/candle"
+CANDLE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # ── 인자에 따라 make 타겟 / 로그파일명 결정 ──
 MARKET="${1:-}"   # kr | us | (없으면 전체)

@@ -195,7 +195,7 @@ def _ask_claude(instrument_row: pd.Series, recent: pd.DataFrame, on_date: date) 
         "--no-session-persistence",
         "--disable-slash-commands",       # 스킬/명령 로드 차단 (토큰·비용 절감)
         "--strict-mcp-config",            # MCP 서버 로드 차단
-        "--setting-sources", "",          # user/project 설정(CLAUDE.md 등) 로드 차단
+        "--setting-sources", "user",      # project 설정(CLAUDE.md 등) 차단. "" 로 막으면 인증/네트워크 설정까지 빠져 403 발생
         "--max-budget-usd", str(MAX_BUDGET_USD),
         "--output-format", "json",
         "--json-schema", json.dumps(_SCHEMA),

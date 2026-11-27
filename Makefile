@@ -5,6 +5,8 @@ SHELL := /bin/bash
 # 메일 발송 켜기: make <target> SENDMAIL=YES
 DEBUG    ?=
 SENDMAIL ?= YES
+# AI 판단(claude -p) 사용 여부. 시험 확인 전까지 규칙 기반만 (켜려면: make v2-all-kr AI=--ai)
+AI       ?= --no-ai
 
 
 .PHONY: fetch analyze backtest-type1 backtest-type1-2020-2025 backtest-type1-2025-now \
@@ -213,7 +215,7 @@ v2-backtest:
 	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-backtest.log" --body-file="./v2-backtest.log" --only-me --sendmail "$(SENDMAIL)"
 
 v2-simulate:
-	set -o pipefail; uv run candle simulate $(DEBUG) | tee v2-simulate.log
+	set -o pipefail; uv run candle simulate $(AI) $(DEBUG) | tee v2-simulate.log
 	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-simulate.log" --body-file="./v2-simulate.log" --only-me --sendmail "$(SENDMAIL)"
 
 v2-simulate-noai:
@@ -233,7 +235,8 @@ v2-sendmail:
 	uv run python -u gmail_sender.py \
 		--sendmail "$(SENDMAIL)" \
 		--subject="[candle][v2] $$(date +%Y-%m-%d) 투자 리포트" \
-		--decisions-json="./dashboard_site/data/decisions.json"
+		--decisions-json="./dashboard_site/data/decisions.json" \
+		--relay --attach-logs kr --attach-logs us
 
 
 # ── optimize (v2-all 에 미포함 — 수동 실행) ───────────────────────────────────
@@ -305,7 +308,8 @@ v2-sendmail-kr:
 	uv run python -u gmail_sender.py \
 		--sendmail "$(SENDMAIL)" \
 		--subject="[candle][v2] $$(date +%Y-%m-%d) 투자 리포트 (한국 update)" \
-		--decisions-json="./dashboard_site/data/decisions.json"
+		--decisions-json="./dashboard_site/data/decisions.json" \
+		--relay --attach-logs kr
 
 # ── US 전용 단계 (미국장 종료 후 ~09:00 KST) ──────────────────────────────────
 v2-fetch-us:
@@ -331,7 +335,8 @@ v2-sendmail-us:
 	uv run python -u gmail_sender.py \
 		--sendmail "$(SENDMAIL)" \
 		--subject="[candle][v2] $$(date +%Y-%m-%d) 투자 리포트 (미국 update)" \
-		--decisions-json="./dashboard_site/data/decisions.json"
+		--decisions-json="./dashboard_site/data/decisions.json" \
+		--relay --attach-logs us
 
 # ── KR 파이프라인 (한국장 종료 후 ~16:00 KST 실행) ────────────────────────────
 # 순서: gmail-etf → fetch(KR) → analyze(KR) → backtest(KR) → simulate(전체) → market-signals → dashboard → 메일
@@ -364,6 +369,8 @@ v2-check-traceback:
 		uv run python -u gmail_sender.py \
 			--subject="[candle][ALERT][Traceback] $$(date +%Y-%m-%d) Traceback in crontab.log" \
 			--body-file="./crontab.log" \
+			--attach-file="./crontab.log" \
+			--relay \
 			--only-me \
 			--sendmail "YES"; \
 	else \
