@@ -9,11 +9,14 @@
 from __future__ import annotations
 
 import argparse
+import ast
+import html as html_lib
 import json
 import os
+import re
 import smtplib
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime
 from email import encoders
 from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
@@ -275,6 +278,7 @@ def _build_html_body_from_decisions(decisions_json_path: str, dashboard_url: str
 
   <!-- Body -->
   <tr><td style="padding:24px 28px;">
+    <!--progress-->
     {buy_section}
     {sell_section}
 
@@ -342,6 +346,117 @@ def _run_logs(market: str) -> list[str]:
     if full.exists() and all(full.stat().st_mtime >= p.stat().st_mtime for p in steps):
         return [str(full)]
     return [str(p) for p in steps]
+
+
+# ── 단계별 진행 내용 ──────────────────────────────────────────────────────────
+_TIMESTAMP = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d{3}")
+_LABELS = {
+    "fetched": "받음", "analyzed": "분석", "skipped": "건너뜀", "failed": "실패",
+    "processed": "처리", "added": "추가", "rule": "규칙 판단", "ai": "AI 판단",
+    "manual": "수동", "settled_today": "오늘 체결", "decisions": "결정",
+    "pages": "페이지", "inflections": "변곡점",
+}
+
+
+def _progress_steps(market: str) -> list[tuple[str, str]]:
+    """(단계 이름, 로그 파일명) — Makefile 의 v2-all-{market} 순서."""
+    steps = [("ETF 등록 메일 확인", "v2-gmail-etf.log")] if market == "kr" else []
+    return steps + [
+        ("시세 받기", f"v2-fetch-{market}.log"),
+        ("지표 분석", f"v2-analyze-{market}.log"),
+        ("백테스트", f"v2-backtest-{market}.log"),
+        ("모의투자", "v2-simulate.log"),
+        ("시장 시그널", f"v2-market-signals-{market}.log"),
+        ("대시보드", "v2-dashboard.log"),
+    ]
+
+
+def _summarize_step(text: str) -> str:
+    """단계 로그에서 결과 한 줄을 뽑는다."""
+    for line in reversed(text.splitlines()):
+        if line.startswith("[backtest-all] 전체 완료"):
+            return line.removeprefix("[backtest-all] ").split(": [")[0]
+        m = re.match(r"^(?:[\w-]+ result|gmail-etf|dashboard): (\{.*\})\s*$", line)
+        if m:
+            try:
+                data = ast.literal_eval(m.group(1))
+            except (ValueError, SyntaxError):
+                return m.group(1)[:200]
+            parts = [f"{_LABELS[k]} {v}" for k, v in data.items() if k in _LABELS]
+            if data.get("failed_tickers"):
+                parts.append("실패 종목 " + ", ".join(map(str, data["failed_tickers"])))
+            return " · ".join(parts)
+        m = re.match(r"^market-signals(?:-us)?: (.*)$", line)
+        if m:
+            # 켜진 시그널이 있으면 그 설명 줄도 함께
+            alerts = [s.strip() for s in text.splitlines() if s.strip().startswith("[⚠")]
+            return " / ".join([m.group(1), *alerts])
+    return "결과 줄 없음 — 첨부 로그 확인"
+
+
+def _collect_progress(market: str, root: Path | None = None) -> list[dict]:
+    """단계별 완료 시각, 소요 시간, 결과, 경고/오류 수."""
+    root = root or Path(__file__).parent
+    rows: list[dict] = []
+    previous: datetime | None = None
+    for label, name in _progress_steps(market):
+        path = root / name
+        done = datetime.fromtimestamp(path.stat().st_mtime) if path.exists() else None
+        if done is None or done.date() != date.today():
+            rows.append({"step": label, "done": "-", "took": "-",
+                         "result": "오늘 실행 기록 없음", "warn": 0, "error": 0})
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        start = previous
+        if start is None:
+            found = _TIMESTAMP.search(text)
+            start = datetime.strptime(found.group(1), "%Y-%m-%d %H:%M:%S") if found else None
+        seconds = int((done - start).total_seconds()) if start else -1
+        took = f"{seconds // 60}분 {seconds % 60}초" if 0 <= seconds < 3 * 3600 else "-"
+        previous = done
+        rows.append({"step": label, "done": f"{done:%H:%M}", "took": took,
+                     "result": _summarize_step(text),
+                     "warn": text.count("[WARNING]"), "error": text.count("[ERROR]")})
+    return rows
+
+
+def _counts(row: dict) -> str:
+    parts = [f"{name} {row[key]}" for key, name in (("warn", "경고"), ("error", "오류")) if row[key]]
+    return f" ({', '.join(parts)})" if parts else ""
+
+
+def _progress_text(markets: list[str]) -> str:
+    lines: list[str] = []
+    for market in markets:
+        lines.append(f"⚙ 단계별 진행 ({market.upper()})")
+        for i, row in enumerate(_collect_progress(market), 1):
+            lines.append(f"  {i}. {row['step']} — {row['done']} 완료, {row['took']}")
+            lines.append(f"      {row['result']}{_counts(row)}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _progress_html(markets: list[str]) -> str:
+    cell = "padding:6px 10px;vertical-align:top;"
+    out: list[str] = []
+    for market in markets:
+        rows = "".join(
+            f'<tr class="c-line" style="border-bottom:1px solid #f1f5f9;">'
+            f'<td class="c-text" style="{cell}white-space:nowrap;">{i}. {row["step"]}</td>'
+            f'<td class="c-muted" style="{cell}white-space:nowrap;color:#475569;">'
+            f'{row["done"]}<br>{row["took"]}</td>'
+            f'<td class="c-muted" style="{cell}color:#475569;">'
+            f'{html_lib.escape(row["result"] + _counts(row))}</td></tr>'
+            for i, row in enumerate(_collect_progress(market), 1)
+        )
+        out.append(
+            f'<div style="margin-bottom:24px;">'
+            f'<h2 class="c-text" style="font-size:16px;font-weight:700;margin:0 0 8px;">'
+            f'⚙ 단계별 진행 ({market.upper()})</h2>'
+            f'<table class="c-line" style="width:100%;border-collapse:collapse;font-size:12px;'
+            f'border:1px solid #e2e8f0;"><tbody>{rows}</tbody></table></div>'
+        )
+    return "".join(out)
 
 
 # ── 메일 발송 ─────────────────────────────────────────────────────────────────
@@ -465,6 +580,10 @@ def main():
     if args.decisions_json:
         body = _build_body_from_decisions(args.decisions_json, dashboard_url)
         html_body = _build_html_body_from_decisions(args.decisions_json, dashboard_url)
+        if args.attach_logs:  # 시장별 리포트에는 단계별 진행 내용을 앞에 넣는다
+            divider = "─" * 50
+            body = body.replace(divider, f"{divider}\n{_progress_text(args.attach_logs)}\n{divider}", 1)
+            html_body = html_body.replace("<!--progress-->", _progress_html(args.attach_logs))
     elif args.body_file and os.path.exists(args.body_file):
         with open(args.body_file, encoding="utf-8") as f:
             body = f.read().strip()
