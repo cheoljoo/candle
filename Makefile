@@ -7,6 +7,8 @@ DEBUG    ?=
 SENDMAIL ?= YES
 # AI 판단(claude -p) 사용 여부. 시험 확인 전까지 규칙 기반만 (켜려면: make v2-all-kr AI=--ai)
 AI       ?= --no-ai
+# 단계별 progress 메일. 기본은 끔 → 실행당 최종 리포트 1통만 (켜려면: PROGRESS_MAIL=YES)
+PROGRESS_MAIL ?=
 
 
 .PHONY: fetch analyze backtest-type1 backtest-type1-2020-2025 backtest-type1-2025-now \
@@ -144,23 +146,23 @@ clean:
 
 v2-universe:
 	set -o pipefail; uv run candle universe --market all $(DEBUG) | tee v2-universe.log
-	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-universe.log" --body-file="./v2-universe.log" --only-me --sendmail "$(SENDMAIL)"
+	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-universe.log" --body-file="./v2-universe.log" --only-me --sendmail "$(PROGRESS_MAIL)"
 
 v2-universe-small:
 	set -o pipefail; uv run candle universe --small $(DEBUG) | tee v2-universe-small.log
 
 v2-fetch:
 	set -o pipefail; uv run candle fetch --market all $(DEBUG) | tee v2-fetch.log
-	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-fetch.log" --body-file="./v2-fetch.log" --only-me --sendmail "$(SENDMAIL)"
+	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-fetch.log" --body-file="./v2-fetch.log" --only-me --sendmail "$(PROGRESS_MAIL)"
 
 v2-fetch-full:
 	# --from DATE 옵션을 명시적으로 지정하면 기존 파일이 있어도 그 날짜부터 재수집합니다. make v2-fetch-full이 이 방식(--from 2000-01-01)을 사용합니다.
 	set -o pipefail; uv run candle fetch --market all --from 2000-01-01 --timeout 30 $(DEBUG) | tee v2-fetch-full.log
-	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-fetch-full.log" --body-file="./v2-fetch-full.log" --only-me --sendmail "$(SENDMAIL)"
+	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-fetch-full.log" --body-file="./v2-fetch-full.log" --only-me --sendmail "$(PROGRESS_MAIL)"
 
 v2-analyze:
 	set -o pipefail; uv run candle analyze --market all $(DEBUG) | tee v2-analyze.log
-	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-analyze.log" --body-file="./v2-analyze.log" --only-me --sendmail "$(SENDMAIL)"
+	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-analyze.log" --body-file="./v2-analyze.log" --only-me --sendmail "$(PROGRESS_MAIL)"
 
 v2-analyze-refresh:
 	set -o pipefail; uv run candle analyze --market all --refresh $(DEBUG) | tee v2-analyze-refresh.log
@@ -212,18 +214,18 @@ v2-backtest-compare-2000-2015:
 # 기간 추가/변경: config/periods.yml 만 수정하면 자동 반영 (Makefile 수정 불필요)
 v2-backtest:
 	set -o pipefail; uv run candle backtest-all --market all $(DEBUG) | tee v2-backtest.log
-	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-backtest.log" --body-file="./v2-backtest.log" --only-me --sendmail "$(SENDMAIL)"
+	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-backtest.log" --body-file="./v2-backtest.log" --only-me --sendmail "$(PROGRESS_MAIL)"
 
 v2-simulate:
 	set -o pipefail; uv run candle simulate $(AI) $(DEBUG) | tee v2-simulate.log
-	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-simulate.log" --body-file="./v2-simulate.log" --only-me --sendmail "$(SENDMAIL)"
+	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-simulate.log" --body-file="./v2-simulate.log" --only-me --sendmail "$(PROGRESS_MAIL)"
 
 v2-simulate-noai:
 	set -o pipefail; uv run candle simulate --no-ai $(DEBUG) | tee v2-simulate-noai.log
 
 v2-dashboard:
 	set -o pipefail; uv run candle dashboard $(DEBUG) | tee v2-dashboard.log
-	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-dashboard.log" --body-file="./v2-dashboard.log" --only-me --sendmail "$(SENDMAIL)"
+	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-dashboard.log" --body-file="./v2-dashboard.log" --only-me --sendmail "$(PROGRESS_MAIL)"
 
 # ── 전체 파이프라인 ────────────────────────────────────────────────────────────
 # SENDMAIL=YES 설정 시 완료 후 전체 수신자에게 메일 발송
@@ -257,13 +259,13 @@ v2-optimize:
 		--minus-min 1 --minus-max 15 --minus-step 2 \
 		--top 30 --workers 2  \
 		$(DEBUG) | tee v2-optimize.log
-	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-optimize.log" --body-file="./v2-optimize.log" --only-me --sendmail "$(SENDMAIL)"
+	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-optimize.log" --body-file="./v2-optimize.log" --only-me --sendmail "$(PROGRESS_MAIL)"
 	make v2-dashboard
 
 # ── gmail-etf (메일로 ETF ticker 등록 처리) ───────────────────────────────────
 v2-gmail-etf:
 	uv run candle gmail-etf $(DEBUG) | tee v2-gmail-etf.log
-	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-gmail-etf.log" --body-file="./v2-gmail-etf.log" --only-me --sendmail "$(SENDMAIL)"
+	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-gmail-etf.log" --body-file="./v2-gmail-etf.log" --only-me --sendmail "$(PROGRESS_MAIL)"
 
 v2-gmail-etf-dry:
 	uv run candle gmail-etf --dry-run $(DEBUG)
@@ -272,17 +274,17 @@ v2-gmail-etf-dry:
 v2-market-signals: v2-market-signals-kr v2-market-signals-us
 v2-market-signals-kr:
 	set -o pipefail; uv run candle market-signals $(DEBUG) | tee v2-market-signals-kr.log
-	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) market-signals-kr" --body-file="./v2-market-signals-kr.log" --only-me --sendmail "$(SENDMAIL)"
+	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) market-signals-kr" --body-file="./v2-market-signals-kr.log" --only-me --sendmail "$(PROGRESS_MAIL)"
 
 # ── foreign-trading (KOSPI200 종목별 외국인/기관 매매) ───────────────────────
 v2-foreign-trading:
 	set -o pipefail; uv run candle foreign-trading $(DEBUG) | tee v2-foreign-trading.log
-	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) foreign-trading" --body-file="./v2-foreign-trading.log" --only-me --sendmail "$(SENDMAIL)"
+	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) foreign-trading" --body-file="./v2-foreign-trading.log" --only-me --sendmail "$(PROGRESS_MAIL)"
 
 # ── market-signals-us (VIX + 미국채 수익률 곡선) ─────────────────────────────
 v2-market-signals-us:
 	set -o pipefail; uv run candle market-signals-us $(DEBUG) | tee v2-market-signals-us.log
-	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) market-signals-us" --body-file="./v2-market-signals-us.log" --only-me --sendmail "$(SENDMAIL)"
+	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) market-signals-us" --body-file="./v2-market-signals-us.log" --only-me --sendmail "$(PROGRESS_MAIL)"
 
 # ── KR 전용 단계 (한국장 종료 후 ~16:00 KST) ─────────────────────────────────
 v2-fetch-kr:
@@ -290,7 +292,7 @@ v2-fetch-kr:
 
 v2-analyze-kr:
 	set -o pipefail; uv run candle analyze --market kr $(DEBUG) | tee v2-analyze-kr.log
-	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-analyze-kr.log" --body-file="./v2-analyze-kr.log" --only-me --sendmail "$(SENDMAIL)"
+	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-analyze-kr.log" --body-file="./v2-analyze-kr.log" --only-me --sendmail "$(PROGRESS_MAIL)"
 
 v2-backtest-compare-full-kr:
 	uv run candle backtest --from 2000-01-01 --label full --market kr $(DEBUG)
@@ -302,7 +304,7 @@ v2-backtest-compare-5y-kr:
 
 v2-backtest-kr:
 	set -o pipefail; uv run candle backtest-all --market kr $(DEBUG) | tee v2-backtest-kr.log
-	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-backtest-kr.log" --body-file="./v2-backtest-kr.log" --only-me --sendmail "$(SENDMAIL)"
+	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-backtest-kr.log" --body-file="./v2-backtest-kr.log" --only-me --sendmail "$(PROGRESS_MAIL)"
 
 v2-sendmail-kr:
 	uv run python -u gmail_sender.py \
@@ -317,7 +319,7 @@ v2-fetch-us:
 
 v2-analyze-us:
 	set -o pipefail; uv run candle analyze --market us $(DEBUG) | tee v2-analyze-us.log
-	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-analyze-us.log" --body-file="./v2-analyze-us.log" --only-me --sendmail "$(SENDMAIL)"
+	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-analyze-us.log" --body-file="./v2-analyze-us.log" --only-me --sendmail "$(PROGRESS_MAIL)"
 
 v2-backtest-compare-full-us:
 	uv run candle backtest --from 2000-01-01 --label full --market us $(DEBUG)
@@ -329,7 +331,7 @@ v2-backtest-compare-5y-us:
 
 v2-backtest-us:
 	set -o pipefail; uv run candle backtest-all --market us $(DEBUG) | tee v2-backtest-us.log
-	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-backtest-us.log" --body-file="./v2-backtest-us.log" --only-me --sendmail "$(SENDMAIL)"
+	uv run python -u gmail_sender.py --subject="[candle][v2][progress] $$(date +%Y-%m-%d) v2-backtest-us.log" --body-file="./v2-backtest-us.log" --only-me --sendmail "$(PROGRESS_MAIL)"
 
 v2-sendmail-us:
 	uv run python -u gmail_sender.py \
@@ -356,23 +358,9 @@ v2-smoke:
 	uv run candle simulate --no-ai $(DEBUG)
 	uv run candle dashboard $(DEBUG)
 
-# ── Traceback 감지 → owner 경보 메일 ─────────────────────────────────────────
+# ── 실행 에러 감지 → owner 경보 메일 ─────────────────────────────────────────
 # crontab 에서 파이프라인 실행 후 호출:
-#   make v2-all-kr >> crontab.log 2>&1 && make v2-check-traceback
-# crontab.log 에 Traceback 문자열이 있으면 프로세스가 비정상 종료된 것으로 판단하고
-# owner(config/recipients.yml) 에게 경보 메일을 발송합니다.
+#   bash candle.sh kr > crontab.log 2>&1 ; make v2-check-traceback
+# crontab.log 에 make 에러나 Traceback 이 있으면 어느 단계였는지 알리는 메일을 owner 에게 보냅니다.
 v2-check-traceback:
-	@if [ ! -f crontab.log ]; then \
-		echo "crontab.log not found — skip traceback check"; \
-	elif grep -q "Traceback" crontab.log; then \
-		echo "[ALERT] Traceback detected in crontab.log — sending alert mail to owner"; \
-		uv run python -u gmail_sender.py \
-			--subject="[candle][ALERT][Traceback] $$(date +%Y-%m-%d) Traceback in crontab.log" \
-			--body-file="./crontab.log" \
-			--attach-file="./crontab.log" \
-			--relay \
-			--only-me \
-			--sendmail "YES"; \
-	else \
-		echo "No Traceback found in crontab.log — OK"; \
-	fi
+	uv run python -u check_run.py --log crontab.log

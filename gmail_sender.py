@@ -311,14 +311,18 @@ def _build_html_body_from_decisions(decisions_json_path: str, dashboard_url: str
 _SECRET_KEYS = ("GMAIL_APP_PASSWORD", "KRX_PW", "KRX_ID", "SUDO_PASSWD")
 
 
-def _read_attachment(path: str) -> bytes:
-    """첨부할 파일 내용. 로그에 .env 비밀값이 찍혀 있으면 가린다."""
-    data = Path(path).read_bytes()
+def redact(data: bytes) -> bytes:
+    """.env 비밀값이 들어 있으면 가린다."""
     for key in _SECRET_KEYS:
         value = os.environ.get(key, "")
         if len(value) >= 4:
             data = data.replace(value.encode("utf-8"), b"***")
     return data
+
+
+def _read_attachment(path: str) -> bytes:
+    """첨부할 파일 내용 (비밀값 가림)."""
+    return redact(Path(path).read_bytes())
 
 
 def _run_logs(market: str) -> list[str]:
@@ -489,12 +493,14 @@ def main():
         print(f"[mail] 첨부(owner 만): {', '.join(os.path.basename(p) for p in attachments)}")
 
     ok = fail = 0
+    delivered: set[str] = set()
     for to_email in to_list:
         print(f"[mail]   → {to_email} ...", end=" ", flush=True)
         if _send_one(sender_email, sender_password, to_email, args.subject, body,
                      attachments if to_email == owner else [], html_body):
             print("OK")
             ok += 1
+            delivered.add(to_email)
         else:
             fail += 1
 
@@ -504,7 +510,12 @@ def main():
     relay = cfg.get("relay") or {}
     if args.relay and relay.get("host"):
         relay_to = [owner] if args.only_me else relay.get("recipients") or [owner]
-        _send_relay(relay, relay_to, args.subject, body, attachments, html_body)
+        # 같은 사람에게 두 통이 가지 않도록, Gmail 로 못 보낸 주소에만 릴레이 발송
+        pending = [r for r in relay_to if r not in delivered]
+        if pending:
+            _send_relay(relay, pending, args.subject, body, attachments, html_body)
+        else:
+            print("[relay] Gmail 로 이미 발송 → 생략 (중복 방지)")
 
 
 if __name__ == "__main__":

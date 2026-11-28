@@ -17,3 +17,4 @@ data/
 
 # Secrets
 .env
+.env.sw*

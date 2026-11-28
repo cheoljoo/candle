@@ -4,7 +4,7 @@
 
 owner: cheoljoo@gmail.com
 
-# 사내 SMTP 릴레이 (--relay 지정 시 Gmail 과 함께 발송, 인증 불필요, 사내망 전용)
+# 사내 SMTP 릴레이 (--relay 지정 시, Gmail 로 보내지 못한 주소에 발송. 인증 불필요, 사내망 전용)
 # MAIL_ONLY_ME=1 또는 --only-me 이면 recipients 대신 owner 에게만 발송
 relay:
   host: lgekrhqmh01.lge.com
