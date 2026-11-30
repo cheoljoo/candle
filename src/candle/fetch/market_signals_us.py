@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from ..storage import market
+
 log = logging.getLogger(__name__)
 
 # 퍼센타일 기반 임계값
@@ -29,23 +31,9 @@ LOOKBACK_TRADING_DAYS  = 250  # 약 1년
 
 def _fetch_yfinance_series(symbol: str, start: date, end: date,
                            col: str = "Close") -> pd.DataFrame:
-    """yfinance로 단일 심볼의 일별 Close 시계열 수집."""
+    """단일 심볼의 일별 Close 시계열. 야후에서 받고 저장하는 일은 hub 가 한다."""
     try:
-        import yfinance as yf
-        ticker = yf.Ticker(symbol)
-        df = ticker.history(
-            start=start.strftime("%Y-%m-%d"),
-            end=(end + timedelta(days=1)).strftime("%Y-%m-%d"),
-        )
-        if df is None or df.empty:
-            return pd.DataFrame()
-        df = df.reset_index()
-        date_col = next((c for c in df.columns if "Date" in str(c) or "date" in str(c)), df.columns[0])
-        df = df.rename(columns={date_col: "date", col: "close"})
-        df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
-        df = df[["date", "close"]].copy()
-        df["close"] = pd.to_numeric(df["close"], errors="coerce")
-        return df.dropna(subset=["close"]).reset_index(drop=True)
+        return market.yahoo_closes(symbol, start, end)
     except Exception as exc:
         log.warning("yfinance fetch 실패 %s: %s", symbol, exc)
         return pd.DataFrame()
@@ -54,12 +42,7 @@ def _fetch_yfinance_series(symbol: str, start: date, end: date,
 def _incremental_fetch(symbol: str, save_path: Path,
                        end: date, fallback_days: int = 400) -> pd.DataFrame:
     """기존 CSV 마지막 날짜 이후부터 증분 fetch + merge + save."""
-    existing = pd.DataFrame()
-    if save_path.exists():
-        try:
-            existing = pd.read_csv(save_path)
-        except Exception:
-            pass
+    existing = market.read(save_path)
 
     if not existing.empty:
         start = pd.to_datetime(existing["date"].max()).date() + timedelta(days=1)
@@ -79,8 +62,7 @@ def _incremental_fetch(symbol: str, save_path: Path,
                 .sort_values("date")
                 .reset_index(drop=True))
 
-    save_path.parent.mkdir(parents=True, exist_ok=True)
-    combined.to_csv(save_path, index=False)
+    market.write(save_path, combined)
     log.info("%s 저장: %s (%d행)", symbol, save_path, len(combined))
     return combined
 
@@ -107,12 +89,7 @@ def fetch_us_yields(data_dir: Path, end: date | None = None) -> pd.DataFrame:
     market_dir = data_dir / "market"
     yields_path = market_dir / "us_yields.csv"
 
-    existing = pd.DataFrame()
-    if yields_path.exists():
-        try:
-            existing = pd.read_csv(yields_path)
-        except Exception:
-            pass
+    existing = market.read(yields_path)
 
     if not existing.empty:
         start = pd.to_datetime(existing["date"].max()).date() + timedelta(days=1)
@@ -148,8 +125,7 @@ def fetch_us_yields(data_dir: Path, end: date | None = None) -> pd.DataFrame:
                 .sort_values("date")
                 .reset_index(drop=True))
 
-    market_dir.mkdir(parents=True, exist_ok=True)
-    combined.to_csv(yields_path, index=False)
+    market.write(yields_path, combined)
     log.info("us_yields 저장: %s (%d행)", yields_path, len(combined))
     return combined
 

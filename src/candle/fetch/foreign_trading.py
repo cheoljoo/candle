@@ -24,6 +24,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from ..storage import market
+
 log = logging.getLogger(__name__)
 
 # 증분 수집 fallback 기간 (CSV 없을 때)
@@ -49,12 +51,7 @@ def _fetch_one_ticker(
     s = start.strftime("%Y%m%d")
     e = end.strftime("%Y%m%d")
 
-    existing = pd.DataFrame()
-    if save_path.exists():
-        try:
-            existing = pd.read_csv(save_path)
-        except Exception:
-            pass
+    existing = market.read(save_path)
 
     try:
         df = stock.get_market_trading_value_by_date(s, e, ticker)
@@ -91,8 +88,7 @@ def _fetch_one_ticker(
                 .sort_values("date")
                 .reset_index(drop=True))
 
-    save_path.parent.mkdir(parents=True, exist_ok=True)
-    combined.to_csv(save_path, index=False)
+    market.write(save_path, combined)
     return ticker, len(df), None
 
 
@@ -100,7 +96,7 @@ def run(
     data_dir: Path,
     tickers: list[str],
     end: date | None = None,
-    workers: int = max(1, (os.cpu_count() or 4) // 2),
+    workers: int = min(32, max(1, (os.cpu_count() or 4) // 2)),
     verbose: bool = True,
 ) -> dict:
     """KOSPI200 종목별 외국인/기관 매매 데이터 증분 수집.
@@ -119,17 +115,11 @@ def run(
         end = date.today()
 
     foreign_dir = data_dir / "market" / "foreign"
-    foreign_dir.mkdir(parents=True, exist_ok=True)
 
     def _get_start(ticker: str) -> date:
-        p = foreign_dir / f"{ticker}.csv"
-        if p.exists():
-            try:
-                df = pd.read_csv(p)
-                if not df.empty:
-                    return pd.to_datetime(df["date"].max()).date() + timedelta(days=1)
-            except Exception:
-                pass
+        df = market.read(foreign_dir / f"{ticker}.csv")
+        if not df.empty:
+            return pd.to_datetime(df["date"].max()).date() + timedelta(days=1)
         return end - timedelta(days=_FALLBACK_DAYS)
 
     results: dict[str, int] = {}
@@ -179,10 +169,8 @@ def load_recent(
         또는 데이터 없으면 None
     """
     p = data_dir / "market" / "foreign" / f"{ticker}.csv"
-    if not p.exists():
-        return None
     try:
-        df = pd.read_csv(p)
+        df = market.read(p)
         if df.empty:
             return None
         df = df.sort_values("date").tail(days)

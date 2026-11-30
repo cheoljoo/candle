@@ -25,6 +25,8 @@ from pathlib import Path
 import pandas as pd
 
 from ..universe._quiet import quiet_pykrx
+from ..storage import market as market_store
+from ..storage import hub as hub_store
 
 log = logging.getLogger(__name__)
 
@@ -94,25 +96,19 @@ def _fetch_program_trading_one_day(trd_dd: str, mkt_id: str = "STK") -> dict | N
 
 
 def _get_trading_days(start: date, end: date) -> list[date]:
-    """pykrx KOSPI 인덱스 OHLCV에서 실제 거래일 목록 추출 (달력일 루프 불필요)."""
+    """실제 거래일 목록. KOSPI 지수 날짜를 쓴다 (hub: Yahoo → Open API, KRX 웹은 접속하지 않음)."""
+    if start > end:
+        return []
     try:
-        from pykrx import stock
-        s = start.strftime("%Y%m%d")
-        e = end.strftime("%Y%m%d")
-        with quiet_pykrx():
-            df = stock.get_index_ohlcv(s, e, "1001")  # 1001 = KOSPI
-        if df is None or df.empty:
-            return []
-        return [d.date() for d in df.index]
+        rows = hub_store.kr_sources().index_close(hub_store.hub(), "KOSPI", start, end)
     except Exception as exc:
         log.warning("거래일 조회 실패, 달력일 fallback: %s", exc)
-        days = []
-        cur = start
-        while cur <= end:
-            if cur.weekday() < 5:  # 월~금
-                days.append(cur)
-            cur += timedelta(days=1)
-        return days
+        return [d for d in (start + timedelta(days=i) for i in range((end - start).days + 1)) if d.weekday() < 5]
+    days = [date.fromisoformat(d) for d, _ in rows]
+    # 오늘 값이 지수에 아직 없을 수 있다: 평일이면 거래일로 본다 (휴장일이면 빈 응답 한 번)
+    if end == date.today() and end.weekday() < 5 and end >= start and end not in days:
+        days.append(end)
+    return days
 
 
 def fetch_program_trading(
@@ -130,8 +126,8 @@ def fetch_program_trading(
     """
     existing = pd.DataFrame()
     existing_dates: set[str] = set()
-    if save_path and save_path.exists():
-        existing = pd.read_csv(save_path)
+    if save_path:
+        existing = market_store.read(save_path)
         existing_dates = set(existing["date"].astype(str))
 
     trading_days = _get_trading_days(start, end)
@@ -152,8 +148,7 @@ def fetch_program_trading(
     combined = combined.drop_duplicates(subset=["date"]).sort_values("date").reset_index(drop=True)
 
     if save_path:
-        save_path.parent.mkdir(parents=True, exist_ok=True)
-        combined.to_csv(save_path, index=False)
+        market_store.write(save_path, combined)
         log.info("프로그램 매매 저장: %s (%d행)", save_path, len(combined))
 
     return combined
@@ -177,22 +172,26 @@ def fetch_investor_trading(
     Returns:
         DataFrame: date + 금융투자, 보험, 투신, 사모, 은행, 기타금융, 연기금, 기타법인, 개인, 외국인, 기타외국인
     """
+    # 새 거래일이 없으면 KRX 웹에 접속(로그인)하지 않는다
+    if not _get_trading_days(start, end):
+        return market_store.read(save_path) if save_path else pd.DataFrame()
+
     try:
         # import 시점에 KRX 로그인이 수행됨 → 로그인 응답 오류도 여기서 터진다
         with quiet_pykrx():
             from pykrx import stock
     except Exception as exc:
         log.warning("pykrx 사용 불가, 저장된 데이터 사용: %s", exc)
-        if save_path and save_path.exists():
-            return pd.read_csv(save_path)
+        if save_path:
+            return market_store.read(save_path)
         return pd.DataFrame()
 
     s = start.strftime("%Y%m%d")
     e = end.strftime("%Y%m%d")
 
     existing = pd.DataFrame()
-    if save_path and save_path.exists():
-        existing = pd.read_csv(save_path)
+    if save_path:
+        existing = market_store.read(save_path)
 
     try:
         with quiet_pykrx():
@@ -211,8 +210,7 @@ def fetch_investor_trading(
     combined = combined.drop_duplicates(subset=["date"]).sort_values("date").reset_index(drop=True)
 
     if save_path:
-        save_path.parent.mkdir(parents=True, exist_ok=True)
-        combined.to_csv(save_path, index=False)
+        market_store.write(save_path, combined)
         log.info("투자자별 매매 저장: %s (%d행)", save_path, len(combined))
 
     return combined
@@ -227,52 +225,28 @@ def fetch_kospi_index(
     end: date,
     save_path: "Path | None" = None,
 ) -> pd.DataFrame:
-    """pykrx로 KOSPI 지수 일별 종가 수집 (증분).
+    """KOSPI 지수 일별 종가 증분 수집 (hub: Yahoo → Open API).
 
     Returns:
         DataFrame: date, close
     """
+    existing = market_store.read(save_path) if save_path else pd.DataFrame()
+    if start > end:
+        return existing
     try:
-        # import 시점에 KRX 로그인이 수행됨 → 로그인 응답 오류도 여기서 터진다
-        with quiet_pykrx():
-            from pykrx import stock
-    except Exception as exc:
-        log.warning("pykrx 사용 불가, 저장된 데이터 사용: %s", exc)
-        if save_path and save_path.exists():
-            return pd.read_csv(save_path)
-        return pd.DataFrame()
-
-    existing = pd.DataFrame()
-    if save_path and save_path.exists():
-        existing = pd.read_csv(save_path)
-
-    s = start.strftime("%Y%m%d")
-    e = end.strftime("%Y%m%d")
-    try:
-        with quiet_pykrx():
-            raw = stock.get_index_ohlcv(s, e, "1001")  # 1001 = KOSPI
+        rows = hub_store.kr_sources().index_close(hub_store.hub(), "KOSPI", start, end)
     except Exception as exc:
         log.warning("KOSPI 지수 수집 실패: %s", exc)
         return existing
-
-    if raw is None or raw.empty:
+    if not rows:
         return existing
 
-    df = raw.reset_index()
-    # pykrx 버전에 따라 컨럼명 상이
-    date_col  = next((c for c in df.columns if "날짜" in str(c) or c == "Date"), df.columns[0])
-    close_col = next((c for c in df.columns if "종가" in str(c) or c == "Close"), "종가")
-    df = df.rename(columns={date_col: "date", close_col: "close"})
-    df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
-    df = df[["date", "close"]].copy()
-    df["close"] = pd.to_numeric(df["close"], errors="coerce")
-
+    df = pd.DataFrame(rows, columns=["date", "close"])
     combined = pd.concat([existing, df], ignore_index=True) if not existing.empty else df
     combined = combined.drop_duplicates(subset=["date"]).sort_values("date").reset_index(drop=True)
 
     if save_path:
-        save_path.parent.mkdir(parents=True, exist_ok=True)
-        combined.to_csv(save_path, index=False)
+        market_store.write(save_path, combined)
         log.info("KOSPI 지수 저장: %s (%d행)", save_path, len(combined))
 
     return combined
@@ -476,14 +450,14 @@ def run(
     # 증분 fetch: 기존 마지막 날짜 이후부터만 수집
     _FALLBACK_DAYS = 400  # CSV 없을 때 초기 수집 기간 (~1년 + buffer)
 
-    prog_existing = pd.read_csv(prog_path) if prog_path.exists() else pd.DataFrame()
+    prog_existing = market_store.read(prog_path)
     if not prog_existing.empty:
         prog_start = (pd.to_datetime(prog_existing["date"].max()).date()
                       + timedelta(days=1))
     else:
         prog_start = end - timedelta(days=_FALLBACK_DAYS)
 
-    inv_existing = pd.read_csv(inv_path) if inv_path.exists() else pd.DataFrame()
+    inv_existing = market_store.read(inv_path)
     if not inv_existing.empty:
         inv_start = (pd.to_datetime(inv_existing["date"].max()).date()
                      + timedelta(days=1))
@@ -495,7 +469,7 @@ def run(
 
     # KOSPI 지수 증분 fetch
     kospi_path = market_dir / "kospi_index.csv"
-    kospi_existing = pd.read_csv(kospi_path) if kospi_path.exists() else pd.DataFrame()
+    kospi_existing = market_store.read(kospi_path)
     if not kospi_existing.empty:
         kospi_start = (pd.to_datetime(kospi_existing["date"].max()).date()
                        + timedelta(days=1))

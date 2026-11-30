@@ -5,6 +5,8 @@ from datetime import date, timedelta
 
 import pandas as pd
 
+from ..storage import hub as _hub
+
 # yfinance 에서 KR 종목 접미어: KOSPI = .KS, KOSDAQ = .KQ
 _KS = ".KS"
 _KQ = ".KQ"
@@ -12,30 +14,17 @@ _KQ = ".KQ"
 
 # ── yfinance (primary) ───────────────────────────────────────────────
 def fetch_daily_yf(ticker: str, start: date, end: date) -> pd.DataFrame:
-    """.KS → .KQ 순으로 yfinance 시도. 둘 다 빈 경우 empty DataFrame."""
-    import yfinance as yf
-
+    """.KS → .KQ 순으로 야후 시도(받는 일은 hub). 둘 다 빈 경우 empty DataFrame."""
     if start > end:
         return pd.DataFrame()
 
-    yf_end = (end + timedelta(days=1)).isoformat()
     for suffix in (_KS, _KQ):
         yf_tk = ticker + suffix
         try:
-            raw = yf.download(
-                yf_tk,
-                start=start.isoformat(),
-                end=yf_end,
-                progress=False,
-                auto_adjust=False,
-                actions=False,
-            )
+            df = _hub.yahoo().download_bars([yf_tk], start, end).get(yf_tk)
         except Exception:
             continue
-        if raw is None or raw.empty:
-            continue
-        df = _normalize(raw)
-        if df.empty:
+        if df is None or df.empty:
             continue
         _attach_fast_info(df, yf_tk)
         return df
@@ -51,6 +40,18 @@ def strip_yf_suffix(result: dict[str, pd.DataFrame], suffix: str) -> dict[str, p
     """{"005930.KS": df} → {"005930": df} 역변환."""
     slen = len(suffix)
     return {k[:-slen]: v for k, v in result.items() if k.endswith(suffix)}
+
+
+# ── KRX Open API (Yahoo 실패 시 pykrx 보다 먼저) ──────────────────────
+def fetch_daily_openapi(ticker: str, start: date, end: date) -> pd.DataFrame:
+    """KOSPI 종목의 최근 일봉(전일까지, 수정주가 아님). 해당이 없으면 빈 DataFrame."""
+    try:
+        rows = _hub.kr_sources().daily_bars(_hub.hub(), ticker, start, end)
+    except Exception:
+        rows = []
+    if not rows:
+        return _empty_df()
+    return pd.DataFrame(rows).reindex(columns=_empty_df().columns)
 
 
 # ── pykrx (fallback) ─────────────────────────────────────────────────
@@ -161,50 +162,16 @@ def _empty_df() -> pd.DataFrame:
     ])
 
 
-def _normalize(raw: pd.DataFrame) -> pd.DataFrame:
-    if raw is None or raw.empty:
-        return pd.DataFrame()
-    df = raw.copy()
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = [c[0] for c in df.columns]
-    df = df.reset_index().rename(columns={
-        "Date": "date", "Open": "open", "High": "high", "Low": "low",
-        "Close": "close", "Volume": "volume",
-    })
-    if "date" not in df.columns:
-        return pd.DataFrame()
-    df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
-    if "close" in df.columns:
-        df = df.dropna(subset=["close"])
-    keep = [c for c in ["date", "open", "high", "low", "close", "volume"] if c in df.columns]
-    return df[keep].reset_index(drop=True)
-
-
 def _attach_fast_info(df: pd.DataFrame, yf_tk: str) -> None:
     """마지막 row에 PER/shares_out/market_cap 스냅샷 추가 (in-place)."""
-    import yfinance as yf
     df["per"] = pd.NA
     df["pbr"] = pd.NA
     df["shares_out"] = pd.NA
     df["market_cap"] = pd.NA
     if df.empty:
         return
-    try:
-        info = yf.Ticker(yf_tk).fast_info
-        def _g(k, alt=None):
-            v = getattr(info, k, None)
-            if v is None and alt:
-                v = getattr(info, alt, None)
-            return v
-        per = _g("trailing_pe")
-        so = _g("shares")
-        mc = _g("market_cap", "marketCap")
-        last = df.index[-1]
-        if per is not None:
-            df.at[last, "per"] = per
-        if so is not None:
-            df.at[last, "shares_out"] = so
-        if mc is not None:
-            df.at[last, "market_cap"] = mc
-    except Exception:
-        pass
+    per, shares_out, market_cap = _hub.yahoo().snapshot(yf_tk)
+    last = df.index[-1]
+    for column, value in (("per", per), ("shares_out", shares_out), ("market_cap", market_cap)):
+        if value is not None:
+            df.at[last, column] = value

@@ -7,10 +7,14 @@ from typing import Optional
 
 import pandas as pd
 
-from . import csv_io
+from . import csv_io, daily
+from . import hub as _hub
 
 
 def last_date(daily_path: Path) -> date | None:
+    if daily.is_daily(daily_path):          # 날짜 하나를 알려고 전체를 읽지 않는다
+        found = _hub.hub().last_bar_date(daily.SOURCE, f"{daily_path.parent.name}:{daily_path.stem}")
+        return date.fromisoformat(found) if found else None
     df = csv_io.read(daily_path)
     if df.empty or "date" not in df.columns:
         return None
@@ -39,7 +43,8 @@ def fetch_window(
     if from_date is not None:
         start = from_date
     elif last is not None:
-        start = last + timedelta(days=1)
+        # 마지막 저장일을 한 번 더 받아 가격 기준이 바뀌었는지 본다 (daily._basis). 오늘까지 있으면 건너뛴다.
+        start = last if last < today else last + timedelta(days=1)
     elif history_start is not None:
         start = history_start
     else:

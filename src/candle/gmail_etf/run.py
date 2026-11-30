@@ -276,7 +276,7 @@ def run(
             # 종목 정보 조회
             info = resolve_ticker(ticker, market)
             if info is None:
-                reason = f"종목 정보를 찾을 수 없음 ({'pykrx/FDR' if market == 'KR' else 'yfinance'} 조회 실패)"
+                reason = "종목 정보를 찾을 수 없음 (hub 조회 실패)"
                 failed_list.append((ticker, reason))
                 counters["failed"] += 1
                 log.info("[gmail_etf] 종목 조회 실패: %s (%s)", ticker, market)

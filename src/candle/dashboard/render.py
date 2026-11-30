@@ -13,6 +13,8 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from .. import config
 from ..io_report import announce, tprint
 from ..storage import csv_io, paths
+from ..storage import daily as daily_store, market as market_store
+from ..storage import hub as hub_store
 from ..simulate import engine
 
 log = logging.getLogger(__name__)
@@ -120,11 +122,10 @@ def render(cfg: config.Config, on_date: date,
             market = str(r.get("market", "KR"))
             csv_path = paths.daily_csv(cfg.data_dir, market, tk)
             rc = 0
-            if csv_path.exists():
-                try:
-                    rc = sum(1 for _ in csv_path.open("r", encoding="utf-8")) - 1  # 헤더 제외
-                except Exception:
-                    pass
+            try:
+                rc = daily_store.count(csv_path)
+            except Exception:
+                pass
             ticker_rc[tk] = rc
             if tk not in tickers_in_table and grp in groups:
                 new_listings_by_group[grp].append({
@@ -861,10 +862,8 @@ def _load_stock_analysis(
 
     def _latest_daily(market: str, ticker: str) -> dict:
         csv_path = paths.daily_csv(cfg.data_dir, market, ticker)
-        if not csv_path.exists():
-            return {}
         try:
-            df = pd.read_csv(csv_path, low_memory=False)
+            df = csv_io.read(csv_path)
             if df.empty:
                 return {}
             row = df.iloc[-1]
@@ -1117,7 +1116,15 @@ def _load_membership_changes(cfg: config.Config) -> list[dict]:
             df.loc[mask, "name"] = df.loc[mask, "ticker"].astype(str).map(name_map).fillna("")
         except Exception:
             pass
-        # pykrx fallback — instruments.csv 에 없는 KR 종목명 보강
+        # KRX Open API 종목명(KOSPI, 7일 캐시) — 아래 pykrx(KRX 웹) 조회를 줄인다
+        try:
+            unnamed = df["name"].str.strip() == ""
+            if unnamed.any():
+                api_names = hub_store.openapi().names(hub_store.hub())
+                df.loc[unnamed, "name"] = df.loc[unnamed, "ticker"].astype(str).map(api_names).fillna("")
+        except Exception:
+            pass
+        # pykrx fallback — 그래도 이름이 없는 KR 종목 (KOSDAQ·ETF)
         try:
             from ..universe._quiet import quiet_pykrx
             from pykrx import stock as _pykrx_stock
@@ -1533,10 +1540,10 @@ def _load_market_signals(cfg: config.Config, on_date: date) -> dict:
     inv_path  = market_dir / "investor_trading.csv"
 
     # 파일이 없으면 빈 컨텍스트 반환 (make v2-market-signals 미실행 상태)
-    prog_df = pd.read_csv(prog_path) if prog_path.exists() else pd.DataFrame()
-    inv_df  = pd.read_csv(inv_path)  if inv_path.exists()  else pd.DataFrame()
+    prog_df = market_store.read(prog_path)
+    inv_df  = market_store.read(inv_path)
     kospi_path = market_dir / "kospi_index.csv"
-    kospi_df = pd.read_csv(kospi_path) if kospi_path.exists() else pd.DataFrame()
+    kospi_df = market_store.read(kospi_path)
 
     signals = ms.check_signals(prog_df, inv_df, kospi_df=kospi_df, as_of=on_date)
 
@@ -1693,8 +1700,8 @@ def _load_market_signals_us(cfg: config.Config, on_date: date) -> dict:
     vix_path    = market_dir / "us_vix.csv"
     yields_path = market_dir / "us_yields.csv"
 
-    vix_df    = pd.read_csv(vix_path)    if vix_path.exists()    else pd.DataFrame()
-    yields_df = pd.read_csv(yields_path) if yields_path.exists() else pd.DataFrame()
+    vix_df    = market_store.read(vix_path)
+    yields_df = market_store.read(yields_path)
 
     if vix_df.empty and yields_df.empty:
         return {"available": False}

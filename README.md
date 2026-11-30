@@ -1,4 +1,22 @@
 # Motivation
+
+## 데이터 저장소: market-data-hub (2026-11-30 부터)
+
+주식 수치는 **공용 DB `~/market-data-hub/data/hub.db`** 에 있습니다. 실행하려면 [market-data-hub](https://github.com/cheoljoo/market-data-hub)(비공개)를 `~/market-data-hub` 에 clone 해야 합니다 (다른 위치면 `MARKET_DATA_HUB_DIR`).
+
+| 자료 | 받는 곳 | 저장 |
+|---|---|---|
+| 일봉(시가~시가총액), 배당 | 야후는 **hub**, 실패 시 pykrx 는 candle | hub (`daily_bar` 출처 candle, `dividend:US:*`) |
+| VIX·미국채 금리 | **hub** | hub |
+| KOSPI 지수, 거래일 | **hub** (Yahoo → KRX Open API) | hub |
+| 프로그램·투자자·외국인 매매 | candle (pykrx, KRX 웹에만 있는 자료. 새 거래일이 있을 때만) | hub |
+| 이동평균·변곡점·순위 | candle 계산 | `data/derived/{KR|US}/*.csv` |
+| 종목 목록, 백테스트·시뮬레이션 결과, 대시보드 | candle | 지금처럼 `data/`, `output/`, `dashboard_site/` |
+
+- `paths.daily_csv()` 의 경로를 `csv_io` 에 넘기면 hub 에서 읽습니다 (`storage/daily.py`, `storage/market.py`).
+- 예전 `data/daily/`, `data/market/`, `data/events/dividends.csv` 는 더 이상 읽거나 쓰지 않습니다. 처음 한 번 `python scripts/migrate_to_hub.py` 로 계산 열을 옮깁니다.
+- 루트의 예전 스크립트(`analyze.py`, `backtest_*.py`, `fetch_data.py`)는 바꾸지 않았습니다.
+
 > 캔들차트 하나로 끝내는 추세추종 투자 — 책 내용 구현
 
 - 10월이평선을 아래로 뚫거나 , 위로 뚫을때 주식시장의 심리가 변한다고 본 것으로 파악됩니다. 여기에 추가로 패턴에 대한 설명들이 나와있습니다.

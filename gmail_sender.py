@@ -425,6 +425,40 @@ def _counts(row: dict) -> str:
     return f" ({', '.join(parts)})" if parts else ""
 
 
+def _alias_todo() -> str:
+    """hub 의 별칭 목록에 사람이 볼 것이 있으면 한 줄. 없거나 hub 를 못 읽으면 빈 문자열."""
+    try:
+        from candle.storage import hub as hub_store
+
+        hub_store.module()
+        from market_data_hub import aliases
+
+        found = aliases.todo_for(hub_store.hub().path)
+    except Exception as e:
+        print(f"  [WARNING] 별칭 확인 목록을 읽지 못함: {type(e).__name__}: {e}")
+        return ""
+    names = {"proposal": "제안", "unknown": "없던 이름", "candidate": "같아 보이는 자료", "rejected": "묶이지 않은 항목"}
+    parts = [f"{names[key]} {len(lines)}" for key, lines in found.items() if lines]
+    if not parts:
+        return ""
+    return f"별칭 확인 필요: {', '.join(parts)} — ~/market-data-hub 에서 python3 -m market_data_hub aliases"
+
+
+def _rate_note(markets: list[str]) -> str:
+    """이번 실행의 수집 로그에 Yahoo 속도 제한 기록이 있으면 한 줄."""
+    found: list[str] = []
+    for market in markets:
+        path = Path(__file__).parent / f"v2-fetch-{market}.log"
+        if path.exists() and datetime.fromtimestamp(path.stat().st_mtime).date() == date.today():
+            found += [x for x in path.read_text(encoding="utf-8", errors="replace").splitlines()
+                      if x.startswith("[속도제한]")]
+    if not found:
+        return ""
+    stopped = [x for x in found if "포기" in x or "생략" in x]
+    last = (stopped or found)[-1].removeprefix("[속도제한] ")
+    return f"Yahoo 속도 제한 {len(found)}건 ({'수집 중단 있음' if stopped else '늦춰서 계속'}) — {last}"
+
+
 def _progress_text(markets: list[str]) -> str:
     lines: list[str] = []
     for market in markets:
@@ -433,6 +467,9 @@ def _progress_text(markets: list[str]) -> str:
             lines.append(f"  {i}. {row['step']} — {row['done']} 완료, {row['took']}")
             lines.append(f"      {row['result']}{_counts(row)}")
         lines.append("")
+    for note in (_rate_note(markets), _alias_todo()):
+        if note:
+            lines += [f"📝 {note}", ""]
     return "\n".join(lines)
 
 
@@ -456,6 +493,9 @@ def _progress_html(markets: list[str]) -> str:
             f'<table class="c-line" style="width:100%;border-collapse:collapse;font-size:12px;'
             f'border:1px solid #e2e8f0;"><tbody>{rows}</tbody></table></div>'
         )
+    for note in (_rate_note(markets), _alias_todo()):
+        if note:
+            out.append(f'<p class="c-muted" style="font-size:12px;color:#475569;">📝 {html_lib.escape(note)}</p>')
     return "".join(out)
 
 

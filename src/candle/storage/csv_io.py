@@ -7,8 +7,12 @@ from pathlib import Path
 
 import pandas as pd
 
+from . import daily, market
+
 
 def read(path: Path) -> pd.DataFrame:
+    if daily.is_daily(path):          # 일봉은 hub 에서 (storage/daily.py)
+        return daily.read(path)
     if not path.exists():
         return pd.DataFrame()
     # dtype={"ticker": str} — KR ticker 선행 0 보존('001740' 등). 컬럼 없으면 무시됨.
@@ -17,7 +21,10 @@ def read(path: Path) -> pd.DataFrame:
 
 
 def atomic_write(df: pd.DataFrame, path: Path) -> None:
-    """원자적 CSV 쓰기. 같은 디렉터리에 .tmp → os.replace."""
+    """원자적 CSV 쓰기. 같은 디렉터리에 .tmp → os.replace. 일봉은 계산 열만 저장한다."""
+    if daily.is_daily(path):
+        daily.save(df, path)
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
     os.close(fd)
@@ -47,6 +54,13 @@ def upsert_by_keys(
     """
     if new_df.empty:
         return read(path)
+    if daily.is_daily(path):
+        if overwrite:
+            raise ValueError("일봉 원자료는 덮어쓰지 않습니다")
+        return daily.append(path, new_df)
+    if path.name == "dividends.csv" and path.parent.name == "events":
+        market.add_dividends(new_df)
+        return new_df
 
     existing = read(path)
     if existing.empty:

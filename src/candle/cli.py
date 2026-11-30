@@ -8,7 +8,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
-_DEFAULT_WORKERS: int = max(1, (os.cpu_count() or 4) // 2)
+_DEFAULT_WORKERS: int = min(32, max(1, (os.cpu_count() or 4) // 2))
 
 import typer
 

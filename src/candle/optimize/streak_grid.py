@@ -31,7 +31,7 @@ from ..storage import csv_io, paths
 
 log = logging.getLogger(__name__)
 
-_DEFAULT_WORKERS: int = max(1, (os.cpu_count() or 4) // 2)
+_DEFAULT_WORKERS: int = min(32, max(1, (os.cpu_count() or 4) // 2))
 
 
 def _debug_log(enabled: bool, message: str, *, flush: bool = False) -> None:
@@ -141,15 +141,7 @@ def _load_ticker(cfg: config.Config, ticker: str, market: str,
     """(ticker, events_dict, last_close) 반환. 실패 시 None."""
     try:
         p = paths.daily_csv(cfg.data_dir, market, ticker)
-        if not p.exists():
-            return None
-        # 필요한 컬럼 3개만 읽어 속도 향상 (전체 16컬럼 대비 ~5배 빠름)
-        try:
-            daily = pd.read_csv(p, usecols=["date", "close", "ma10m_updown"],
-                                 dtype={"date": str, "ma10m_updown": str})
-        except ValueError:
-            # usecols 가 없는 경우 (옛 포맷)
-            daily = pd.read_csv(p, dtype={"date": str})
+        daily = csv_io.read(p)          # 일봉은 hub 에서, 계산 열은 data/derived 에서
         if daily.empty or "ma10m_updown" not in daily.columns:
             return None
 
