@@ -22,7 +22,6 @@ import re
 import shutil
 import smtplib
 import socket
-import sqlite3
 import subprocess
 import sys
 import traceback
@@ -219,12 +218,12 @@ def system_checks(now: datetime) -> list[tuple[str, str, bool]]:
     size = _run("du", "-sh", str(HUB / "backup"), str(HUB / ".git")).replace("\n", " / ")
     rows.append(("hub 백업 크기 (backup / .git)", re.sub(r"\t\S+", "", size), False))
     try:
-        con = sqlite3.connect(f"file:{HUB / 'data/hub.db'}?mode=ro", uri=True, timeout=30)
+        from candle.storage import hub as hub_store   # SQL 로 직접 읽지 않는다: hub 함수로 읽어야 누가 읽는지 남는다
+        db = hub_store.hub()
         with open(ROOT / "data/instruments.csv", encoding="utf-8-sig", newline="") as f:
             universe = {row["ticker"] for row in csv.DictReader(f)}   # 지금 대상이 아닌 옛 종목은 빼고 센다
         for market in ("KR", "US"):
-            last = dict(con.execute("SELECT key, max(date) FROM daily_bar WHERE source='candle' AND key>=? AND key<? GROUP BY key",
-                                    (f"{market}:", f"{market};")))
+            last = db.last_bar_dates("candle", market)
             last = {k: v for k, v in last.items() if k.split(":")[1] in universe}
             top = max(last.values())
             behind = sorted(k.split(":")[1] for k, v in last.items() if v < top)
@@ -233,7 +232,6 @@ def system_checks(now: datetime) -> list[tuple[str, str, bool]]:
                 note += ": " + ", ".join(behind[:10]) + (" …" if len(behind) > 10 else "")
             old = (now - datetime.fromisoformat(top)).days > 5
             rows.append((f"일봉 {market}", note, old or len(behind) > len(last) * 0.1))
-        con.close()
     except Exception as error:
         rows.append(("일봉", f"확인 실패: {type(error).__name__}: {error}", True))
     return rows
