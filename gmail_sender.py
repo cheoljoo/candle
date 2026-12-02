@@ -459,6 +459,21 @@ def _rate_note(markets: list[str]) -> str:
     return f"Yahoo 속도 제한 {len(found)}건 ({'수집 중단 있음' if stopped else '늦춰서 계속'}) — {last}"
 
 
+def _environment() -> tuple[str, str]:
+    """(텍스트, HTML) — 리포트 메일 끝에 붙이는 실행 환경. IP·계정이 들어 있어 owner 에게만 붙인다."""
+    from candle import sysinfo
+    hub = Path.home() / "market-data-hub"
+    try:
+        items = sysinfo.collect([("git (소스)", Path(__file__).resolve().parent), ("git (market-data-hub)", hub)])
+    except Exception as e:                       # 정보를 못 얻어도 리포트는 보낸다
+        return f"\n실행 환경: 확인 못함 ({type(e).__name__})", ""
+    cell = "padding:4px 8px;vertical-align:top;border-bottom:1px solid #e2e8f0;"
+    html_part = (
+        '<div style="margin-top:24px;"><h3 class="c-muted" style="font-size:14px;font-weight:600;color:#475569;margin:0 0 8px;">실행 환경</h3>'
+        f'<table style="width:100%;border-collapse:collapse;font-size:13px;">{sysinfo.as_html_table(items, cell)}</table></div>')
+    return "\n" + "─" * 50 + "\n" + sysinfo.as_text(items), html_part
+
+
 def _progress_text(markets: list[str]) -> str:
     lines: list[str] = []
     for market in markets:
@@ -651,12 +666,18 @@ def main():
     if attachments:
         print(f"[mail] 첨부(owner 만): {', '.join(os.path.basename(p) for p in attachments)}")
 
+    # 실행 환경(IP·계정 등)도 owner 에게만 붙인다
+    env_text, env_html = _environment() if args.decisions_json else ("", "")
+    owner_body = body + env_text
+    owner_html = html_body.replace("<!-- Footer -->", f'<tr><td style="padding:0 28px 18px;">{env_html}</td></tr>\n  <!-- Footer -->', 1) if html_body and env_html else html_body
+
     ok = fail = 0
     delivered: set[str] = set()
     for to_email in to_list:
         print(f"[mail]   → {to_email} ...", end=" ", flush=True)
-        if _send_one(sender_email, sender_password, to_email, args.subject, body,
-                     attachments if to_email == owner else [], html_body):
+        is_owner = to_email == owner
+        if _send_one(sender_email, sender_password, to_email, args.subject, owner_body if is_owner else body,
+                     attachments if is_owner else [], owner_html if is_owner else html_body):
             print("OK")
             ok += 1
             delivered.add(to_email)
@@ -672,7 +693,9 @@ def main():
         # 같은 사람에게 두 통이 가지 않도록, Gmail 로 못 보낸 주소에만 릴레이 발송
         pending = [r for r in relay_to if r not in delivered]
         if pending:
-            _send_relay(relay, pending, args.subject, body, attachments, html_body)
+            only_owner = all(r == owner for r in pending)      # 환경 정보는 owner 에게만
+            _send_relay(relay, pending, args.subject, owner_body if only_owner else body, attachments,
+                        owner_html if only_owner else html_body)
         else:
             print("[relay] Gmail 로 이미 발송 → 생략 (중복 방지)")
 

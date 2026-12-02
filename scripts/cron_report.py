@@ -11,21 +11,16 @@ from __future__ import annotations
 
 import argparse
 import csv
-import grp
 import gzip
 import html
 import json
 import os
-import platform
-import pwd
 import re
 import shutil
 import smtplib
-import socket
 import subprocess
 import sys
 import traceback
-import urllib.parse
 from datetime import datetime, timedelta
 from email import encoders
 from email.mime.base import MIMEBase
@@ -35,7 +30,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from candle.env import get_gmail_credentials, load_env  # noqa: E402
+from candle import sysinfo  # noqa: E402
+from candle.env import get_gmail_credentials  # noqa: E402
 
 OWNER = "cheoljoo@gmail.com"          # 다른 사람에게는 보내지 않는다
 HOME = Path.home()
@@ -58,7 +54,7 @@ RULES = [
          begin=r"^=== run_daily ", done=r"^=== Done ===", good=r"^\[report\] 결과 메일 발송: .*성공",
          show=r"^(\[done\]|\[alerts\]|\[report\]|\[foreign-flow\]|\[samsung\])", proc="scripts/run_daily.py"),
     dict(key="yt-watcher-later/run_skill.sh", name="yt-watcher-later", log=ME / "yt-watcher-later/logs/daily.log",
-         begin=r"^===== .* 시작", done=r"^===== .* 종료", good=r"^메일 보냄: .*정상",
+         begin=r"^===== .* 시작", done=r"^===== .* 종료", good=r"^메일 보냄(\([^)]*\))?: .*정상",
          show=r"^(수집 성공|all_done|DB 백업:|메일 보냄|inbox:)", proc="run_skill.sh"),
     dict(key="my-news", name="my-news", log=ME / "my-news/data/fetch.log", begin=None, done=r"완료!", good=None,
          show=r"^\s*(새로 처리|전체 뉴스)", proc="fetch_news.py"),
@@ -237,40 +233,7 @@ def system_checks(now: datetime) -> list[tuple[str, str, bool]]:
     return rows
 
 
-# ── 실행 환경 ────────────────────────────────────────────────────────────────
-# 항목은 yt-watcher-later 의 sysinfo.py 와 같다. 못 얻은 항목은 '확인 못함' 으로 두고 메일은 보낸다.
-UNKNOWN = "확인 못함"
-
-
-def clean_url(url: str) -> str:
-    """주소에 든 계정·토큰(https://토큰@호스트/…)을 지운다."""
-    return re.sub(r"^(\w+://)[^/@]*@", r"\1", url or "")
-
-
-def addresses() -> list[str]:
-    """루프백을 뺀 모든 인터페이스의 주소 (IPv4·IPv6)."""
-    out = []
-    for line in _run("ip", "-o", "addr", "show").splitlines():
-        parts = line.split()
-        if len(parts) > 3 and parts[1] != "lo" and parts[2] in ("inet", "inet6"):
-            out.append(f"{parts[1]} {parts[3]}")
-    return out
-
-
-def resolved(url: str) -> list[str]:
-    host = urllib.parse.urlsplit(url).hostname
-    if not host:
-        return []
-    return [f"{host} → {', '.join(sorted({a[4][0] for a in socket.getaddrinfo(host, None)}))}",
-            f"REPORT_URL {clean_url(url)}"]
-
-
-def role() -> list[str]:
-    """서비스·개발 구분과 근거 (yt-watcher-later 의 role.py 기준)."""
-    done = subprocess.run(["/usr/bin/python3", "-B", str(YT / "role.py"), "--why"], capture_output=True, text=True, timeout=30)
-    return [f"{done.stdout.strip()} (yt-watcher-later 기준)"] if done.returncode == 0 else []
-
-
+# ── 실행 환경 (candle.sysinfo 와 같은 것을 KR/US 리포트 메일도 쓴다) ─────────────
 def repositories(commands: list[str]) -> list[tuple[str, Path]]:
     """cron 명령에 나오는 폴더들의 git 저장소 + yt 의 DB 백업 저장소."""
     folders = []
@@ -285,55 +248,8 @@ def repositories(commands: list[str]) -> list[tuple[str, Path]]:
     return [("git (소스)", f) for f in folders] + [("git (DB 백업)", YT_BACKUP)]
 
 
-def git_info(folder: Path) -> list[str]:
-    git = lambda *a: _run("git", "-c", f"safe.directory={folder}", "-C", str(folder), *a)
-    if not (folder / ".git").exists():
-        return []
-    tags = git("tag", "--points-at", "HEAD").split()
-    changed = len(git("status", "--porcelain", "--untracked-files=no").splitlines())
-    return [str(folder),
-            f"브랜치 {git('rev-parse', '--abbrev-ref', 'HEAD')} · 커밋 {git('log', '-1', '--format=%h')}"
-            + (f" · 태그 {', '.join(tags)}" if tags else ""),
-            git("log", "-1", "--format=%ad %an: %s", "--date=iso")[:200],
-            f"원격 {clean_url(git('remote', 'get-url', 'origin')) or '없음'}",
-            f"커밋하지 않은 수정 {changed}개"]
-
-
-def account() -> list[str]:
-    user = pwd.getpwuid(os.getuid())
-    groups = ", ".join(f"{g}({grp.getgrgid(g).gr_name})" for g in os.getgroups())
-    return [f"{user.pw_name} · uid {os.getuid()} · gid {os.getgid()}({grp.getgrgid(os.getgid()).gr_name})",
-            f"그룹 {groups}", f"홈 {user.pw_dir}"]
-
-
-def process(now: datetime) -> list[str]:
-    parent = _run("ps", "-o", "args=", "-p", str(os.getppid()))
-    return [f"PID {os.getpid()} · 부모 {os.getppid()} ({parent[:120]})", " ".join([sys.executable, *sys.argv]),
-            f"{now.astimezone():%Y-%m-%d %H:%M:%S %Z (UTC%z)}"]
-
-
 def environment(commands: list[str], now: datetime) -> list[tuple[str, list[str]]]:
-    load_env()
-    url = os.environ.get("REPORT_URL", "")
-    items = [
-        ("시스템", lambda: [f"{socket.gethostname()} (FQDN {socket.getfqdn()})", platform.platform(),
-                          f"Python {platform.python_version()}"]),
-        ("역할", role),
-        ("IP 주소", addresses),
-        ("접속 주소의 IP", lambda: resolved(url)),
-        ("작업 폴더(cwd)", lambda: [os.getcwd(), f"프로젝트 {ROOT}"]),
-        ("실행 계정(id)", account),
-        ("프로세스", lambda: process(now)),
-    ]
-    items += [(label, lambda f=folder: git_info(f)) for label, folder in repositories(commands)]
-    out = []
-    for name, get in items:
-        try:
-            lines = get() or [UNKNOWN]
-        except Exception as error:
-            lines = [f"{UNKNOWN} ({type(error).__name__})"]
-        out.append((name, lines))
-    return out
+    return sysinfo.collect(repositories(commands), now)
 
 
 # ── 비밀값 가리기 ────────────────────────────────────────────────────────────
@@ -389,9 +305,7 @@ def render(results: list[dict], system: list[tuple], env: list[tuple], off: list
     sysrows = "".join(
         f'<tr><td {cell}white-space:nowrap;">{esc(k)}</td><td {cell}font-size:12px;{"color:#b45309;font-weight:700;" if bad else ""}">'
         f'{"⚠ " if bad else ""}{esc(v)}</td></tr>' for k, v, bad in system)
-    envrows = "".join(
-        f'<tr><td {cell}white-space:nowrap;">{esc(k)}</td><td {cell}font-size:12px;word-break:break-all;">'
-        f'{"<br>".join(esc(x) for x in v)}</td></tr>' for k, v in env)
+    envrows = sysinfo.as_html_table(env, cell[cell.index('style="') + 7:])
     disabled = "".join(f"<li>{esc(x[:140])}</li>" for x in off)
     table = '<table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:13px;">'
     return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">
@@ -474,7 +388,7 @@ def main() -> int:
     subject = f"[birkin][cron] {now:%Y-%m-%d %H:%M} — {count}"
     text = "\n".join([subject, ""] + [f"[{r['state']}] {r['name']}: {r['reason']}" for r in results]
                      + [""] + [f"{'! ' if bad else ''}{k}: {v}" for k, v, bad in system]
-                     + ["", "== 실행 환경"] + [line for k, v in env for line in (k, *(f"  {x}" for x in v))])
+                     + ["", sysinfo.as_text(env)])
     files = attachments(results, crontab, values)
     if args.dry_run:
         out = Path(args.dry_run)
