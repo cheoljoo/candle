@@ -296,8 +296,10 @@ def _fetch_kr(cfg: config.Config, rows: list, history_days: int,
 
         def _kr_info(t):
             ticker = t[0]
-            # 어떤 suffix로 받았는지 역추적
-            for suffix in (".KS", ".KQ"):
+            # 어떤 suffix로 받았는지 역추적. ETF 는 PER·시총이 없어 .KQ 까지 물으면
+            # 404 만 나므로 .KS 한 번만 묻는다.
+            suffixes = (".KS",) if t[1] == "ETF_KR" else (".KS", ".KQ")
+            for suffix in suffixes:
                 yf_tk = ticker + suffix
                 try:
                     per, so, mc = _hub.yahoo().snapshot(yf_tk)
@@ -513,6 +515,16 @@ def _record_delisted(cfg: config.Config, ticker: str, group: str, market: str, d
     csv_io.upsert_by_keys(p, row, key_cols=["ticker"], sort_cols=["detected_date", "ticker"])
 
 
+def _delisted_tickers(cfg: config.Config) -> set[str]:
+    """data/universe/delisted.csv 에 기록된 ticker 집합 (없거나 읽기 실패면 빈 집합)."""
+    from ..storage import csv_io, paths
+    try:
+        df = csv_io.read(paths.delisted_csv(cfg.data_dir))
+        return set(df["ticker"].astype(str)) if not df.empty else set()
+    except Exception:
+        return set()
+
+
 def _fetch_us_batch(cfg: config.Config, rows: list, history_days: int,
                     today: date, workers: int, debug: bool,
                     from_date: date | None = None,
@@ -523,6 +535,7 @@ def _fetch_us_batch(cfg: config.Config, rows: list, history_days: int,
     div_frames: list[pd.DataFrame] = []
     t_us_start = time.perf_counter()
 
+    ended = _delisted_tickers(cfg)
     tasks: list[tuple[str, str, "Path", date, date]] = []
     for row in rows:
         ticker = str(row["ticker"])
@@ -530,6 +543,13 @@ def _fetch_us_batch(cfg: config.Config, rows: list, history_days: int,
         path = paths.daily_csv(cfg.data_dir, "US", ticker)
         start, end = incremental.fetch_window(path, history_days, today,
                                               from_date=from_date, history_start=history_start)
+        # 상장폐지·합병으로 끝난 종목은 다시 묻지 않는다. 마지막 일봉이 한 달 넘게 멈춘
+        # 경우에만 건너뛰어, 일시적 오기록은 계속 수집된다.
+        if ticker in ended and (end - start).days > 30:
+            skipped += 1
+            if debug:
+                print(f"[fetch][debug] US/{ticker} ({group}) skip — delisted.csv 에 있고 일봉이 멈춤")
+            continue
         if start > end:
             skipped += 1
             if debug:
