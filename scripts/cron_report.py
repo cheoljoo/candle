@@ -67,6 +67,12 @@ RULES = [
          log=HOME / "code/financial-statement-analysis/data/cron.log", begin=r"^\d{4}-\d\d-\d\d [\d:]+ 시작",
          done=r"^\d{4}-\d\d-\d\d [\d:]+ 끝", good=None, show=r"(^회사 화면|살 만한 후보|제한 시간)",
          proc="financial-statement-analysis/cron.sh"),
+    # 매월 5일·20일. 로그는 실행이 끝날 때 한꺼번에 쓰인다. 수집이 실패하면 make: *** 줄이 남는다
+    dict(key="metro-flow-housing-monthly", name="metro-flow-housing 월간 예측",
+         log=ME / "metro-flow-housing/logs/monthly.log", begin=r"^=== [\d-]+ [\d:]+ 월간 갱신 시작",
+         done=r"^=== [\d-]+ [\d:]+ 월간 갱신 (완료|실패)", good=r"^\[mail\] sent to ",
+         show=r"^(\[a\] \d+개월|기준월 |=== .*(월간 갱신 (완료|실패)|메일 실패)|\[mail\] |error: )",
+         proc="make monthly UV="),
 ]
 
 FATAL = re.compile(r"make(\[\d+\])?: \*\*\*|제한 시간 .* 초과로 중단")
