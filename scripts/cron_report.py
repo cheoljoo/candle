@@ -65,12 +65,16 @@ RULES = [
     dict(key="collector collect", name="tax-news-digest 수집 (3시간마다)", log=ME / "tax-news-digest/logs/collect.log",
          begin=r"^=== tax-news-digest collect ", done=r"^수집 끝:", good=r"^수집 끝: 성공",
          show=r"^(수집 끝|PDF 텍스트|웹 페이지)", proc="collector collect"),
-    dict(key="market_data_hub backup", name="market-data-hub 백업", log=HUB / "logs/backup.log", begin=None, tail=3,
+    dict(key="market_data_hub backup", name="market-data-hub 백업", log=HUB / "logs/backup.log", begin=None, tail=10,
          done=r"^pushed:", good=None, show=r"^pushed:", proc="market_data_hub backup"),
     dict(key="financial-statement-analysis", name="기업 재무 분석",
          log=HOME / "code/financial-statement-analysis/data/cron.log", begin=r"^\d{4}-\d\d-\d\d [\d:]+ 시작",
          done=r"^\d{4}-\d\d-\d\d [\d:]+ 끝", good=None, show=r"(^회사 화면|살 만한 후보|제한 시간)",
          proc="financial-statement-analysis/cron.sh"),
+    # 매일 05:00. 로그에 실행 시작 표시가 없어 첫 줄([sync] llm_wiki)을 시작으로 본다. 끝나면 [done]
+    dict(key="knowledge-foundation", name="knowledge-foundation 일일 갱신", log=ME / "knowledge-foundation/logs/daily.log",
+         begin=r"^\[sync\] llm_wiki:", done=r"^\[done\]", good=r"^\[done\]",
+         show=r"^(\[wiki\]|\[embed\]|\[done\])", proc="knowledge-foundation"),
     # 매월 5일·20일. 로그는 실행이 끝날 때 한꺼번에 쓰인다. 수집이 실패하면 make: *** 줄이 남는다
     dict(key="metro-flow-housing-monthly", name="metro-flow-housing 월간 예측",
          log=ME / "metro-flow-housing/logs/monthly.log", begin=r"^=== [\d-]+ [\d:]+ 월간 갱신 시작",
@@ -228,9 +232,15 @@ def system_checks(now: datetime) -> list[tuple[str, str, bool]]:
         db = hub_store.hub()
         with open(ROOT / "data/instruments.csv", encoding="utf-8-sig", newline="") as f:
             universe = {row["ticker"] for row in csv.DictReader(f)}   # 지금 대상이 아닌 옛 종목은 빼고 센다
+        ended = set()                                              # 상장이 끝나 더 받지 않는 종목도 뺀다 (fetch 도 건너뜀)
+        try:
+            with open(ROOT / "data/universe/delisted.csv", encoding="utf-8-sig", newline="") as f:
+                ended = {row["ticker"] for row in csv.DictReader(f)}
+        except OSError:
+            pass
         for market in ("KR", "US"):
             last = db.last_bar_dates("candle", market)
-            last = {k: v for k, v in last.items() if k.split(":")[1] in universe}
+            last = {k: v for k, v in last.items() if k.split(":")[1] in universe and k.split(":")[1] not in ended}
             top = max(last.values())
             behind = sorted(k.split(":")[1] for k, v in last.items() if v < top)
             note = f"최신 {top}, {len(last)}종목 중 뒤처진 {len(behind)}개"
