@@ -40,6 +40,7 @@ HUB = HOME / "market-data-hub"
 YT = ME / "yt-watcher-later"
 YT_BACKUP = HOME / "yt-watcher-later-backup"
 GZIP_OVER = 300_000
+HOME_URL = "http://birkin.lge.com:8080/"   # birkin 홈 (각 사이트 목록)
 
 # key: cron 명령에 들어 있는 글자. log: 로그 파일. begin: 마지막 실행의 시작 줄(없으면 파일 전체).
 # done: 끝까지 갔다는 줄. good: 있어야 정상인 줄(없으면 주의). show: 요약에 옮길 줄. proc: 실행 중 확인용.
@@ -335,7 +336,7 @@ def render(results: list[dict], system: list[tuple], env: list[tuple], off: list
 <body class="c-page" style="margin:0;padding:16px;background:#f8fafc;color:#1e293b;font-family:ui-sans-serif,system-ui,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;">
 <div class="c-card" style="max-width:760px;margin:0 auto;background:#fff;border-radius:12px;padding:20px 22px;">
 <div style="font-size:20px;font-weight:700;">birkin cron 보고</div>
-<div class="c-muted" style="font-size:13px;color:#64748b;margin:3px 0 14px;">{now:%Y-%m-%d %H:%M} · {esc(head)}</div>
+<div class="c-muted" style="font-size:13px;color:#64748b;margin:3px 0 14px;">{now:%Y-%m-%d %H:%M} · {esc(head)} · <a href="{HOME_URL}" style="color:#2563eb;">홈 {HOME_URL}</a></div>
 {table}{rows}</table>
 <h2 style="font-size:16px;margin:22px 0 6px;">시스템·자료 상태</h2>{table}{sysrows}</table>
 <h2 style="font-size:16px;margin:22px 0 0;">job 별 내용</h2>{details}
