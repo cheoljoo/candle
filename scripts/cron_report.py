@@ -66,7 +66,7 @@ RULES = [
     dict(key="collector collect", name="tax-news-digest 수집 (3시간마다)", log=ME / "tax-news-digest/logs/collect.log",
          begin=r"^=== tax-news-digest collect ", done=r"^수집 끝:", good=r"^수집 끝: 성공",
          show=r"^(수집 끝|PDF 텍스트|웹 페이지)", proc="collector collect"),
-    dict(key="market_data_hub backup", name="market-data-hub 백업", log=HUB / "logs/backup.log", begin=None, tail=10,
+    dict(key="market_data_hub backup", name="market-data-hub 백업", log=HUB / "logs/backup.log", begin=r"^(=== market-data-hub backup |pushed:)",
          done=r"^pushed:", good=None, show=r"^pushed:", proc="market_data_hub backup"),
     dict(key="financial-statement-analysis", name="기업 재무 분석",
          log=HOME / "code/financial-statement-analysis/data/cron.log", begin=r"^\d{4}-\d\d-\d\d [\d:]+ 시작",
